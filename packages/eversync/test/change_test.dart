@@ -38,16 +38,55 @@ void main() {
 
   test('JSON hin und zurück, unbekannte Schlüssel bleiben erhalten', () {
     final original = sample(extra: {
-      'seq': 42,
-      'receivedAt': '2026-09-28T09:15:03.000Z',
       'futureThing': {'x': 1},
+      'signature': 'abc',
     });
     final wire = jsonEncode(original.toJson());
     final back = Change.fromJson(jsonDecode(wire) as Map<String, Object?>);
-    expect(back.sameContentAs(original), isTrue);
-    expect(back.extra['seq'], 42);
+    expect(back.identicalTo(original), isTrue);
     expect(back.extra['futureThing'], {'x': 1});
     expect(jsonDecode(jsonEncode(back.toJson())), jsonDecode(wire));
+  });
+
+  test('Serverstempel: Textform, Inhaltsgleichheit, nie überschrieben', () {
+    final json = sample().toJson()
+      ..['receivedAt'] = '2026-09-28T09:15:03.000Z'
+      ..['maxDrift'] = 300000
+      ..['seq'] = 42;
+    final stamped = Change.fromJson(json);
+    expect(stamped.server!.receivedAt,
+        DateTime.utc(2026, 9, 28, 9, 15, 3).millisecondsSinceEpoch);
+    expect(stamped.server!.maxDrift, 300000);
+    // seq gehört zum Server, nicht zur Änderung.
+    expect(stamped.extra, isEmpty);
+    expect(stamped.toJson(), isNot(contains('seq')));
+    expect(stamped.toJson()['receivedAt'], '2026-09-28T09:15:03.000Z');
+    // Gleicher Inhalt mit und ohne Stempel.
+    expect(stamped.sameContentAs(sample()), isTrue);
+    expect(stamped.identicalTo(sample()), isFalse);
+    // Ein vorhandener Stempel bleibt.
+    final again =
+        stamped.withServerStamp(ServerStamp(receivedAt: 1, maxDrift: 1));
+    expect(again.server, stamped.server);
+    expect(
+        sample().withServerStamp(stamped.server!).identicalTo(stamped), isTrue);
+  });
+
+  test('zukunftsdatiert heißt hlc > receivedAt + maxDrift', () {
+    Change at(int receivedAt) => sample()
+        .withServerStamp(ServerStamp(receivedAt: receivedAt, maxDrift: 1000));
+    expect(sample().isFutureDated, isFalse);
+    expect(at(baseMillis - 1000).isFutureDated, isFalse);
+    expect(at(baseMillis - 1001).isFutureDated, isTrue);
+  });
+
+  test('receivedAt und maxDrift nur gemeinsam', () {
+    expect(
+        () => Change.fromJson(
+            sample().toJson()..['receivedAt'] = '2026-09-28T09:15:03.000Z'),
+        throwsFormatException);
+    expect(() => Change.fromJson(sample().toJson()..['maxDrift'] = 1),
+        throwsFormatException);
   });
 
   test('unbekannte Operation wird aufbewahrt', () {
@@ -114,7 +153,9 @@ void main() {
   });
 
   test('reservierte Schlüssel sind in extra verboten', () {
-    expect(() => sample(extra: {'hlc': 'x'}), throwsArgumentError);
+    for (final key in ['hlc', 'seq', 'receivedAt', 'maxDrift']) {
+      expect(() => sample(extra: {key: 'x'}), throwsArgumentError);
+    }
   });
 
   test('Stamp ordnet über HLC, dann Änderungs-ID', () {

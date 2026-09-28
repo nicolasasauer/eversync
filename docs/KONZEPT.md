@@ -141,7 +141,7 @@ Alles, was synchronisiert wird, ist eine unveränderliche Änderung:
 }
 ```
 
-Der Server ergänzt beim Empfang `seq` (fortlaufend pro Server) und `receivedAt`.
+Der Server ergänzt beim Empfang `seq` (fortlaufend pro Server, nur in der Antwort von `GET /v1/changes`, nicht Teil der Änderung) sowie `receivedAt` und `maxDrift` (einmalig, siehe Abschnitt 7, **Uhren und Quarantäne**).
 
 ### Zusammenführungsregeln pro Feld
 
@@ -197,7 +197,7 @@ Ein Plan wird nicht als ein JSON-Feld gespeichert, sondern zerlegt: `plans`, `se
 ## 6. Protokoll
 
 ```
-GET  /v1/hello                          -> {serverId, protocol, time}
+GET  /v1/hello                          -> {serverId, protocol, time, maxDrift}
 POST /v1/changes                        body: {changes: [...]}  (gzip, max. 500 pro Stapel)
                                         -> {accepted: [ids], duplicate: [ids], rejected: [{id, reason}]}
 GET  /v1/changes?app=…&after=<seq>&limit=500
@@ -236,9 +236,18 @@ Auslöser: App-Start, eigene Änderung (kurz entprellt), WebSocket-Hinweis, Netz
 - Prüfsumme pro Stapel.
 - Regelmäßiger Abgleich über `/v1/digest` (Anzahl + Hash über IDs). Bei Abweichung Merkle-artige Suche über Zeitbereiche, fehlende Änderungen nachladen.
 - HLC begrenzt den Einfluss falsch gehender Uhren. Änderungen mit einer HLC weit in der Zukunft (z. B. mehr als 1 Tag) werden markiert und angezeigt, nicht still übernommen.
-  Umgesetzt in Meilenstein 1: Solche Änderungen werden gespeichert, zusammengeführt (sonst würden die Geräte nicht konvergieren) und markiert (`Replica.flagged()`); die eigene Uhr springt nicht mit.
-  **Offen:** Sollen markierte Änderungen stattdessen in Quarantäne bleiben, bis jemand sie bestätigt? Das würde die Konvergenz aufschieben, verhindert aber, dass ein Gerät mit weit vorgehender Uhr lokale Änderungen der nächsten Tage überstimmt.
-- Sync-Status für die UI: synchron / n Änderungen ausstehend / Server seit x nicht erreichbar / Fehler.
+  Entschieden (28.09.2026), siehe **Uhren und Quarantäne** unten.
+- Sync-Status für die UI: synchron / n Änderungen ausstehend / Server seit x nicht erreichbar / Fehler / Uhrversatz / offene Quarantäne.
+
+**Uhren und Quarantäne (entschieden, gilt vor der ersten App-Anbindung)**
+- *Versatz messen:* Der Client misst bei `/v1/hello` den Versatz zur Serverzeit (Mitte der Anfragedauer). Ab etwa 1 Minute Versatz nutzt die HLC die korrigierte Zeit, und der Sync-Status meldet den Versatz. Liegt die eigene HLC danach noch mehr als `maxDrift` vor der korrigierten Zeit (das Gerät hat vorher mit falscher Uhr geschrieben), wird sie auf die korrigierte Zeit zurückgesetzt. Das ist sicher, weil alle vorher erzeugten Zukunftsänderungen ohnehin in Quarantäne landen. Ohne diesen Schritt würde auch ein Bestätigen auf diesem Gerät wieder eine Zukunftsänderung erzeugen.
+- *HLC begrenzen:* Beim Empfang zieht ein Gerät seine HLC höchstens bis `jetzt + maxDrift` nach (Standard 5 Minuten, lokal konfigurierbar). Ein Gerät mit vorgehender Uhr kann die HLC anderer Geräte also nicht vorziehen. Zukunftsdatierte Änderungen (siehe unten) ziehen die HLC gar nicht nach. Sonst lägen die eigenen Änderungen danach genau an der Quarantäne-Grenze, und eine leicht vorgehende Uhr würde sie ebenfalls in Quarantäne schicken.
+- *Quarantäne:* Der Server stempelt jede Änderung beim ersten Empfang mit `receivedAt` und seinem `maxDrift` (Standard 5 Minuten, am Server konfigurierbar, auch in `/v1/hello` gemeldet). Beides wird nie überschrieben, auch nicht von einem neuen Server. Eine Änderung ist *zukunftsdatiert*, wenn `hlc > receivedAt + maxDrift`. Die Entscheidung hängt damit nur an der Änderung selbst, und alle Geräte entscheiden gleich (auch beim Neuaufbau).
+  - LWW-Änderungen (`set`/`delete` auf Datensätzen): speichern und weiterreichen, aber **nicht materialisieren**. Das Autorengerät sieht seine eigene Änderung, bis die gestempelte Kopie vom Server zurückkommt; dann verschwindet sie auch dort in Quarantäne.
+  - *Bestätigen* erzeugt eine neue Änderung mit aktueller HLC und gleichem Inhalt. *Verwerfen* lässt die Änderung dauerhaft in Quarantäne. Beide Entscheidungen werden als Änderung (`resolve` in der reservierten Sammlung `_eversync`) an alle Geräte verteilt; die jüngste Entscheidung gilt. Das Original bleibt in jedem Fall in Quarantäne. Es gibt keine automatische Freigabe.
+  - `appendOnly`: anwenden und markieren.
+  - Änderungen ohne Serverstempel (nur lokal oder direkt zwischen Geräten) kommen nie in Quarantäne. **Offen:** Quarantäne im Mesh-Modus ohne Server.
+  - Grenze ohne Server: Eine nachgehende Uhr (mehr als `maxDrift`) darf die HLC nicht auf empfangene Stände nachziehen. Ändert dieses Gerät danach denselben Wert, verliert seine Änderung gegen die gesehene. Mit Server passiert das nicht, weil `hello` den Versatz vor jedem Empfang korrigiert. Im Mesh-Modus bräuchte es einen Zeitabgleich zwischen den Geräten (Teil des offenen Punkts oben).
 
 **Der Pi ist ersetzbar**
 - Jedes Gerät hat seine Änderungen vollständig lokal. Ein neuer Server wird einfach von den Geräten neu befüllt.
@@ -288,4 +297,7 @@ Auslöser: App-Start, eigene Änderung (kurz entprellt), WebSocket-Hinweis, Netz
 - Mindestversion: Dart 3.5 (`sdk: ^3.5.0`, entspricht Flutter 3.24). Die CI prüft gegen 3.5.0 und die aktuelle stabile Version.
 - Grabstein-Semantik: späteres `set` belebt wieder, nur mit neuen Feldern (siehe Abschnitt 5)
 
-**Stand:** Meilenstein 1 ist umgesetzt (`packages/eversync`). Die Synchronisation in den Tests ist noch ein vollständiger Abgleich aller Änderungen; Cursor und Transport folgen mit Meilenstein 2.
+**Stand:**
+- Meilenstein 1 ist umgesetzt (`packages/eversync`).
+- Meilenstein 2 ist umgesetzt: `Relay` (Server-Logik ohne Socket, im Speicher), `SyncApi` (Routing ohne Socket), `InMemoryTransport`, `HttpTransport` (`package:eversync/http.dart`), `SyncClient` mit Cursor pro Gegenstelle, Neubefüllung bei neuer Server-ID, Sync-Status und Backoff. Dazu Uhrversatz, HLC-Begrenzung und Quarantäne wie in Abschnitt 7 beschrieben. Fehlerinjektion: verlorene Anfragen und Antworten, doppelte und vertauschte Zustellung, volle Platte (auch nur bei Daten-Transaktionen), Server-Neustart, Datenverlust am Server, verstellte Uhren; zusätzlich eigenschaftsbasiert.
+- Aus Abschnitt 6 noch nicht umgesetzt: gzip, Prüfsumme pro Stapel, `/v1/digest`, `/v1/live`, Blobs, Anmeldung. Die Auslöser (App-Start, entprellt nach Änderung, Netzwechsel) gehören zu `eversync_flutter`; `SyncClient.nextRetryDelay` liefert dafür das Backoff.

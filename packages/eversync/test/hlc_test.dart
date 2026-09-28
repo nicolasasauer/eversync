@@ -107,6 +107,70 @@ void main() {
     });
   });
 
+  group('HlcClock: Begrenzung, Versatz, Zurücksetzen', () {
+    const drift = Duration(minutes: 5);
+
+    test('observe zieht höchstens bis jetzt + maxDrift nach', () {
+      final wall = ManualClock();
+      final clock = HlcClock('a', wallClock: wall.call, maxDrift: drift);
+      clock.observe(
+          Hlc(baseMillis + const Duration(days: 1).inMilliseconds, 9, 'b'));
+      expect(clock.last, Hlc(baseMillis + drift.inMilliseconds, 0, 'a'));
+      // Innerhalb der Grenze wie gewohnt.
+      clock.observe(Hlc(baseMillis + 1000, 3, 'b'));
+      expect(clock.last, Hlc(baseMillis + drift.inMilliseconds, 0, 'a'));
+      final inside = HlcClock('a', wallClock: wall.call, maxDrift: drift)
+        ..observe(Hlc(baseMillis + 1000, 3, 'b'));
+      expect(inside.last, Hlc(baseMillis + 1000, 3, 'a'));
+    });
+
+    test('die Grenze wandert mit der Wanduhr', () {
+      final wall = ManualClock();
+      final clock = HlcClock('a', wallClock: wall.call, maxDrift: drift);
+      final far =
+          Hlc(baseMillis + const Duration(hours: 1).inMilliseconds, 0, 'b');
+      clock.observe(far);
+      wall.advance(const Duration(minutes: 30));
+      clock.observe(far);
+      expect(clock.last.millis,
+          baseMillis + const Duration(minutes: 35).inMilliseconds);
+    });
+
+    test('restore übernimmt gespeicherte Stände ohne Grenze', () {
+      final wall = ManualClock();
+      final saved =
+          Hlc(baseMillis + const Duration(days: 1).inMilliseconds, 2, 'a');
+      final clock = HlcClock('a', wallClock: wall.call, maxDrift: drift)
+        ..restore(saved);
+      expect(clock.now() > saved, isTrue);
+    });
+
+    test('Versatz korrigiert die Wanduhr', () {
+      final wall = ManualClock();
+      final clock = HlcClock('a', wallClock: wall.call, maxDrift: drift)
+        ..offsetMillis = -60000;
+      expect(clock.now().millis, baseMillis - 60000);
+      expect(clock.nowMillis(), baseMillis - 60000);
+    });
+
+    test('resetIfAhead setzt nur zurück, wenn mehr als maxDrift voraus', () {
+      final wall =
+          ManualClock(baseMillis + const Duration(days: 1).inMilliseconds);
+      final clock = HlcClock('a', wallClock: wall.call);
+      clock.now();
+      clock.offsetMillis = -const Duration(days: 1).inMilliseconds;
+      expect(clock.resetIfAhead(drift), isTrue);
+      expect(clock.last, Hlc(baseMillis, 0, 'a'));
+      expect(clock.now(), Hlc(baseMillis, 1, 'a'));
+      expect(clock.resetIfAhead(drift), isFalse);
+    });
+
+    test('negative Grenze wird abgelehnt', () {
+      expect(() => HlcClock('a', maxDrift: const Duration(seconds: -1)),
+          throwsArgumentError);
+    });
+  });
+
   group('IdGenerator', () {
     test('26 Zeichen Crockford-Base32, eindeutig, zeitlich sortierbar', () {
       final wall = ManualClock();

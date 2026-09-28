@@ -9,6 +9,9 @@ abstract final class Ops {
   static const String set = 'set';
   static const String delete = 'delete';
   static const String append = 'append';
+
+  /// Entscheidung über eine Änderung in Quarantäne (Sammlung `_eversync`).
+  static const String resolve = 'resolve';
 }
 
 /// Ordnungsschlüssel einer Änderung: HLC, bei Gleichstand die Änderungs-ID.
@@ -42,12 +45,40 @@ final class Stamp implements Comparable<Stamp> {
   String toString() => '$hlc/$changeId';
 }
 
+/// Stempel, den der Server beim **ersten** Empfang einer Änderung setzt.
+///
+/// Er wird nie überschrieben, auch nicht von einem neuen Server, und reist
+/// mit der Änderung. Daraus entscheidet jedes Gerät gleich, ob eine Änderung
+/// zukunftsdatiert ist.
+final class ServerStamp {
+  ServerStamp({required this.receivedAt, required this.maxDrift}) {
+    if (receivedAt < 0) throw ArgumentError.value(receivedAt, 'receivedAt');
+    if (maxDrift < 0) throw ArgumentError.value(maxDrift, 'maxDrift');
+  }
+
+  /// Serverzeit des ersten Empfangs, Millisekunden seit der Epoche.
+  final int receivedAt;
+
+  /// Erlaubter Vorlauf der HLC gegenüber [receivedAt] in Millisekunden.
+  final int maxDrift;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ServerStamp &&
+      other.receivedAt == receivedAt &&
+      other.maxDrift == maxDrift;
+
+  @override
+  int get hashCode => Object.hash(receivedAt, maxDrift);
+}
+
 /// Eine unveränderliche Änderung. Alles, was synchronisiert wird, ist eine
 /// Änderung.
 ///
-/// Unbekannte Schlüssel der JSON-Form (z. B. `seq` und `receivedAt` vom
-/// Server oder Felder neuerer Protokollversionen) landen in [extra] und werden
-/// beim Serialisieren unverändert wieder ausgegeben.
+/// Unbekannte Schlüssel der JSON-Form (z. B. Felder neuerer
+/// Protokollversionen) landen in [extra] und werden beim Serialisieren
+/// unverändert wieder ausgegeben. `seq` ist eine Nummer pro Server und
+/// gehört nicht zur Änderung; es wird beim Lesen ignoriert.
 final class Change {
   Change({
     required this.id,
@@ -59,6 +90,7 @@ final class Change {
     required this.hlc,
     required this.device,
     required this.schema,
+    this.server,
     Map<String, Object?> extra = const {},
   })  : fields = freezeJsonMap(fields, 'fields'),
         extra = freezeJsonMap(extra, 'extra') {
@@ -69,7 +101,7 @@ final class Change {
     _requireNonEmpty(op, 'op');
     _requireNonEmpty(device, 'device');
     for (final key in this.extra.keys) {
-      if (_knownKeys.contains(key)) {
+      if (_reservedKeys.contains(key)) {
         throw ArgumentError.value(key, 'extra', 'reservierter Schlüssel');
       }
     }
@@ -91,6 +123,11 @@ final class Change {
       throw FormatException(
           'Change: "fields" ist kein Objekt', jsonEncode(json));
     }
+    final hasReceivedAt = json.containsKey('receivedAt');
+    if (hasReceivedAt != json.containsKey('maxDrift')) {
+      throw FormatException('Change: "receivedAt" und "maxDrift" nur gemeinsam',
+          jsonEncode(json));
+    }
     try {
       return Change(
         id: field<String>('id'),
@@ -102,9 +139,15 @@ final class Change {
         hlc: Hlc.parse(field<String>('hlc')),
         device: field<String>('device'),
         schema: field<int>('schema'),
+        server: hasReceivedAt
+            ? ServerStamp(
+                receivedAt: parseUtcMillis(field<String>('receivedAt')),
+                maxDrift: field<int>('maxDrift'),
+              )
+            : null,
         extra: {
           for (final e in json.entries)
-            if (!_knownKeys.contains(e.key)) e.key: e.value,
+            if (!_reservedKeys.contains(e.key)) e.key: e.value,
         },
       );
     } on ArgumentError catch (e) {
@@ -138,12 +181,40 @@ final class Change {
   /// Schemaversion der App, mit der die Änderung erzeugt wurde.
   final int schema;
 
+  /// Stempel des Servers, `null` solange die Änderung keinen Server erreicht
+  /// hat.
+  final ServerStamp? server;
+
   /// Unbekannte Schlüssel, unverändert aufbewahrt.
   final Map<String, Object?> extra;
 
   Stamp get stamp => Stamp(hlc, id);
 
-  static const Set<String> _knownKeys = {
+  /// Ob die HLC weiter als erlaubt vor der Serverzeit des ersten Empfangs
+  /// liegt. Ohne Serverstempel nie.
+  bool get isFutureDated {
+    final s = server;
+    return s != null && hlc.millis > s.receivedAt + s.maxDrift;
+  }
+
+  /// Kopie mit Serverstempel. Ein vorhandener Stempel bleibt erhalten.
+  Change withServerStamp(ServerStamp stamp) => server != null
+      ? this
+      : Change(
+          id: id,
+          app: app,
+          collection: collection,
+          entity: entity,
+          op: op,
+          fields: fields,
+          hlc: hlc,
+          device: device,
+          schema: schema,
+          server: stamp,
+          extra: extra,
+        );
+
+  static const Set<String> _contentKeys = {
     'id',
     'app',
     'collection',
@@ -153,6 +224,13 @@ final class Change {
     'hlc',
     'device',
     'schema',
+  };
+
+  static const Set<String> _reservedKeys = {
+    ..._contentKeys,
+    'receivedAt',
+    'maxDrift',
+    'seq',
   };
 
   Map<String, Object?> toJson() => {
@@ -166,11 +244,24 @@ final class Change {
         'hlc': hlc.toString(),
         'device': device,
         'schema': schema,
+        if (server case final s?) ...{
+          'receivedAt': formatUtcMillis(s.receivedAt),
+          'maxDrift': s.maxDrift,
+        },
       };
 
-  /// Inhaltsgleichheit, unabhängig von der Reihenfolge der Schlüssel.
+  /// Inhaltsgleichheit ohne Serverstempel, unabhängig von der Reihenfolge
+  /// der Schlüssel. Dieselbe Änderung vor und nach dem Server ist gleich.
   bool sameContentAs(Change other) =>
+      canonicalJson(_content()) == canonicalJson(other._content());
+
+  /// Gleich einschließlich Serverstempel.
+  bool identicalTo(Change other) =>
       canonicalJson(toJson()) == canonicalJson(other.toJson());
+
+  Map<String, Object?> _content() => toJson()
+    ..remove('receivedAt')
+    ..remove('maxDrift');
 
   @override
   String toString() => 'Change(${canonicalJson(toJson())})';
