@@ -7,6 +7,8 @@ Robuste, offline-first Synchronisierung für eigene Flutter/Dart-Apps – über 
 - **Konfliktfrei:** Last-Write-Wins pro Feld mit Hybrid Logical Clock, Grabsteine, reine Anhänge-Sammlungen, Blobs
 - **Einfacher Server:** kennt keine App-Logik, läuft als kleiner Dienst auf dem Pi
 
-Status: Konzeptphase. Siehe [docs/KONZEPT.md](docs/KONZEPT.md).
+Status: Meilenstein 1 (Kern ohne Netzwerk) in [`packages/eversync`](packages/eversync). Konzept und nächste Schritte: [docs/KONZEPT.md](docs/KONZEPT.md).
+
+Lizenz: [MIT](LICENSE).
 
 Geplante Nutzer: [streitkarte](https://github.com/nicolasasauer/streitkarte), focus-flow, studiplan.
