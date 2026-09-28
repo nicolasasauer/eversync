@@ -172,6 +172,12 @@ final streitkarte = SyncSchema(app: 'streitkarte', version: 1, collections: {
 | `Field.counter` (später) | Inkremente addieren | Zähler |
 | Blob-Referenz | Feld enthält SHA-256, Inhalt liegt im Blob-Store | Tonaufnahme, Foto |
 
+**Grabsteine im Detail (entschieden):** Ein `set` mit höherer HLC als die letzte Löschung belebt den Datensatz wieder, sichtbar sind dann aber nur Felder, die *nach* der Löschung gesetzt wurden. Ältere Feldwerte werden beim Löschen aus dem materialisierten Zustand entfernt (sie können nie wieder sichtbar werden), bleiben aber im Änderungsprotokoll. Gleichstände zwischen Änderungen werden über HLC (inkl. Gerät) und zuletzt die Änderungs-ID aufgelöst, die Ordnung ist damit total.
+
+**appendOnly im Detail:** Ein Eintrag ist ein `append` mit der Ereignis-ID als `entity`. Gibt es (fehlerhaft) mehrere Anhänge mit derselben ID, gilt überall der älteste (kleinste HLC), die anderen bleiben im Protokoll. `set`/`delete` auf einer `appendOnly`-Sammlung werden lokal abgelehnt, empfangene bleiben nur im Protokoll.
+
+**Unbekanntes:** Empfangene Änderungen mit unbekannten Feldern einer bekannten Sammlung werden per LWW materialisiert. Unbekannte Sammlungen, unbekannte Operationen und Änderungen anderer Apps bleiben nur im Protokoll und werden weitergereicht. Nach einem Schema-Update baut `Replica.rebuild()` den Zustand aus dem Protokoll neu auf.
+
 Anforderung an jede Regel: **kommutativ, assoziativ, idempotent**. Dann konvergieren alle Geräte, egal in welcher Reihenfolge und wie oft Änderungen ankommen. Das wird mit eigenschaftsbasierten Tests geprüft.
 
 ### Lokale Tabellen im Client
@@ -230,6 +236,8 @@ Auslöser: App-Start, eigene Änderung (kurz entprellt), WebSocket-Hinweis, Netz
 - Prüfsumme pro Stapel.
 - Regelmäßiger Abgleich über `/v1/digest` (Anzahl + Hash über IDs). Bei Abweichung Merkle-artige Suche über Zeitbereiche, fehlende Änderungen nachladen.
 - HLC begrenzt den Einfluss falsch gehender Uhren. Änderungen mit einer HLC weit in der Zukunft (z. B. mehr als 1 Tag) werden markiert und angezeigt, nicht still übernommen.
+  Umgesetzt in Meilenstein 1: Solche Änderungen werden gespeichert, zusammengeführt (sonst würden die Geräte nicht konvergieren) und markiert (`Replica.flagged()`); die eigene Uhr springt nicht mit.
+  **Offen:** Sollen markierte Änderungen stattdessen in Quarantäne bleiben, bis jemand sie bestätigt? Das würde die Konvergenz aufschieben, verhindert aber, dass ein Gerät mit weit vorgehender Uhr lokale Änderungen der nächsten Tage überstimmt.
 - Sync-Status für die UI: synchron / n Änderungen ausstehend / Server seit x nicht erreichbar / Fehler.
 
 **Der Pi ist ersetzbar**
@@ -274,7 +282,10 @@ Auslöser: App-Start, eigene Änderung (kurz entprellt), WebSocket-Hinweis, Netz
 5. **Blobs.**
 6. **Erste App anbinden:** Streitkarte (einfachster Fall), danach focus-flow.
 
-**Offen vor Meilenstein 1:**
-- Lizenz (für ein späteres öffentliches Repo; MIT oder Apache 2.0)
-- Name der Server-Binary und des Docker-Images
-- Mindestversion von Dart/Flutter
+**Vor Meilenstein 1 entschieden (28.09.2026):**
+- Lizenz: MIT
+- Server-Binary `eversync-server`, Docker-Image `ghcr.io/nicolasasauer/eversync-server`
+- Mindestversion: Dart 3.5 (`sdk: ^3.5.0`, entspricht Flutter 3.24). Die CI prüft gegen 3.5.0 und die aktuelle stabile Version.
+- Grabstein-Semantik: späteres `set` belebt wieder, nur mit neuen Feldern (siehe Abschnitt 5)
+
+**Stand:** Meilenstein 1 ist umgesetzt (`packages/eversync`). Die Synchronisation in den Tests ist noch ein vollständiger Abgleich aller Änderungen; Cursor und Transport folgen mit Meilenstein 2.

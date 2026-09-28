@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  eversync:
+    name: packages/eversync (Dart ${{ matrix.sdk }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Mindestversion laut pubspec und aktuelle stabile Version.
+        sdk: ['3.5.0', stable]
+    defaults:
+      run:
+        working-directory: packages/eversync
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: ${{ matrix.sdk }}
+      - run: dart pub get
+      - run: dart format --output=none --set-exit-if-changed .
+      - run: dart analyze --fatal-infos
+      - run: dart test
+        env:
+          # Mehr Zufallsdurchläufe als lokal.
+          EVERSYNC_PROPERTY_RUNS: '1000'
