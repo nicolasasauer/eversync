@@ -1,0 +1,280 @@
+# eversync – Konzept
+
+Eine generische, robuste Sync-Engine für alle eigenen Apps: offline-first, über Tailscale, mit einem Raspberry Pi als Relay und optional direkt zwischen Geräten.
+
+Dieses Dokument ist der Startpunkt für die Umsetzung. Offene Entscheidungen sind als **Offen:** markiert.
+
+---
+
+## 1. Ziele
+
+1. **Nie Daten verlieren.** Kein Absturz, kein Verbindungsabbruch, keine falsch gehende Uhr darf Änderungen kosten.
+2. **Offline-first.** Jede App arbeitet vollständig lokal. Sync passiert im Hintergrund, wann immer eine Verbindung da ist.
+3. **Generisch.** Eine Bibliothek für alle Apps. Die App beschreibt ihre Daten, eversync kümmert sich um Transport, Speicherung und Zusammenführung.
+4. **Einfach zu betreiben.** Ein kleiner Dienst auf dem Pi, erreichbar nur im Tailnet. Kein Cloud-Konto.
+5. **Nachvollziehbar.** Jede Änderung ist protokolliert: wer, wann, von welchem Gerät.
+
+Nicht-Ziele (vorerst): Echtzeit-Zusammenarbeit mehrerer Personen im selben Textabsatz, Mandantenfähigkeit für fremde Nutzer, öffentliche Erreichbarkeit aus dem Internet.
+
+---
+
+## 2. Anforderungen aus den bestehenden Apps
+
+| App | Daten | Muster | Besonderheit |
+|---|---|---|---|
+| **streitkarte** | Transkript-Segmente, Karten-Patches, Snapshots, Tonaufnahmen | fast nur *anhängen* | unveränderliches Ereignisprotokoll mit IDs (`lib/core/event_log.dart`), dazu wenige änderbare Felder (Sprechernamen, Belege), große Blobs (Opus-Audio) |
+| **focus-flow** | Lern-Sessions, Fächer | änderbare Datensätze | viele kleine Datensätze, Bearbeiten und Löschen, mehrere Geräte |
+| **studiplan** | ein Studienplan pro Nutzer (Semester, Vorlesungen) | ein großes Dokument | Flutter-App **und** React-Web-App auf denselben Daten, Benutzerkonten mit Passwort |
+
+eversync muss also mindestens abdecken: unveränderliche Ereignisse, änderbare Datensätze mit Löschen, verschachtelte Dokumente und große Dateien.
+
+---
+
+## 3. Was die bestehenden Lösungen lehren
+
+### focus-flow: Mesh-Sync (gute Basis)
+
+So funktioniert es: Jedes Gerät startet einen HTTP-Server (Port 8080). `SyncService` holt reihum von jedem bekannten Peer alle Sessions (`GET /api/sessions`), führt sie lokal zusammen und schickt dann alle eigenen Sessions zurück (`POST /api/sessions`). Die Zusammenführung ist Last-Write-Wins pro Datensatz über `updatedAt`, bei Gleichstand gewinnt die größere `deviceId`. Löschungen sind Grabsteine (`isDeleted`).
+
+**Übernehmen:**
+- UUIDs statt fortlaufender IDs (sauber begründet im Code)
+- Grabsteine statt echtem Löschen
+- deterministischer Tie-Breaker, dadurch konvergiert das Mesh
+- Zusammenführung idempotent und in einer Datenbank-Transaktion
+- Routing ohne Socket (`SyncApi`), dadurch ohne Netzwerk testbar
+- Schutz vor Sync mit sich selbst (`device-id`-Abfrage)
+- **Die Konflikttests** (`test/services/sync_conflict_test.dart`): zwei und drei Geräte, offline und zurück, Löschen ohne Wiederauferstehung, Konvergenz unabhängig von der Reihenfolge, gleichzeitige Schreibvorgänge mit identischem Zeitstempel. Diese Szenarien werden die Basis der eversync-Konformitätstests.
+
+**Verbessern:**
+
+| Schwachstelle | Folge | eversync-Lösung |
+|---|---|---|
+| Jede Runde überträgt *alle* Datensätze in beide Richtungen (der `since`-Parameter existiert, wird aber nicht genutzt) | Aufwand wächst mit der Datenmenge, nicht mit den Änderungen | Cursor pro Gegenstelle, nur neue Änderungen |
+| LWW über die Wanduhr (`updatedAt`) | Ein Gerät mit vorgehender Uhr gewinnt dauerhaft, auch mit älteren Änderungen | Hybrid Logical Clock (HLC) |
+| LWW pro *Datensatz* | Ändert Gerät A die Notiz und Gerät B gleichzeitig die Dauer, geht eine Änderung verloren | LWW pro *Feld* |
+| Server lauscht auf allen Schnittstellen (`anyIPv4`), `Access-Control-Allow-Origin: *`, ohne Anmeldung | Jeder im selben WLAN kann Sessions lesen, ändern und löschen | nur Tailnet-Schnittstelle bzw. Tailscale-Identität prüfen, sonst Token |
+| Grabsteine werden nach 90 Tagen gelöscht (`purgeTombstones`) | Ein Gerät, das länger offline war, bringt gelöschte Datensätze zurück | Grabsteine erst entfernen, wenn alle bekannten Geräte sie bestätigt haben |
+| Fächer werden nicht synchronisiert, nur Sessions | Uneinheitliche Fächerlisten je Gerät | alle Sammlungen einer App über denselben Mechanismus |
+| Sync-Code ist fest auf `sessions` zugeschnitten | nicht wiederverwendbar | generische Sammlungen mit Schema |
+
+### studiplan: Client-Server mit ganzem Dokument
+
+So funktioniert es: Ein Node-Server (Express, better-sqlite3) speichert pro Nutzer den kompletten Plan als JSON (`plans.plan_data`). Die Flutter-App speichert bei jeder Änderung lokal und schickt den ganzen Plan per `POST /api/plan/:username`. Alle 30 Sekunden holt sie den Plan vom Server und **ersetzt** den lokalen damit (`refreshPlanFromServer`). Anmeldung mit Benutzername/Passwort (bcrypt), Tokens liegen nur im Arbeitsspeicher des Servers (24 h gültig).
+
+**Übernehmen:**
+- SQLite im WAL-Modus auf dem Server
+- Validierung und Normalisierung eingehender Daten (`isValidStudyPlan`, `normalizeStudyPlan`)
+- Rate-Limiting, Passwort-Hashing
+- lokaler Modus ohne Server
+
+**Verbessern:**
+
+| Schwachstelle | Folge | eversync-Lösung |
+|---|---|---|
+| Schlägt das Speichern fehl (offline), wird es nicht wiederholt. Der nächste erfolgreiche Abruf überschreibt den lokalen Plan mit dem Serverstand | **Offline-Änderungen gehen verloren** | Outbox: Änderungen bleiben in der Warteschlange, bis der Server sie bestätigt |
+| Das ganze Dokument wird überschrieben (letzter Schreiber gewinnt) | Ändert man gleichzeitig am Handy und im Browser verschiedene Vorlesungen, geht eine Änderung verloren | Dokument in Datensätze zerlegen (Semester, Vorlesungen) mit LWW pro Feld |
+| Abruf alle 30 s, immer das komplette Dokument | unnötiger Verkehr, Änderungen erscheinen verzögert | Cursor + Push-Benachrichtigung (WebSocket/SSE) |
+| Tokens nur im Arbeitsspeicher | Nach jedem Server-Neustart sind alle abgemeldet | Tokens persistent (gehasht) speichern, im Tailnet ggf. Tailscale-Identität |
+| Keine Versionierung | Konflikte werden nicht erkannt | jede Änderung trägt HLC und Gerät |
+
+---
+
+## 4. Architektur
+
+```
+┌──────────── App (Flutter) ─────────────┐
+│  Repository / UI                       │
+│      │ lesen: materialisierte Tabellen │
+│      │ schreiben: Mutationen           │
+│  ┌───▼──────────────────────────────┐  │
+│  │ eversync (Dart-Paket)            │  │
+│  │  Schema  ·  HLC  ·  Merge        │  │
+│  │  Change-Log + Outbox (SQLite)    │  │
+│  │  Sync-Client  ·  Blob-Store      │  │
+│  └───┬──────────────────────────────┘  │
+└──────┼─────────────────────────────────┘
+       │ HTTP + WebSocket über Tailscale
+┌──────▼────────── Raspberry Pi ─────────┐
+│  eversync-server                       │
+│  Change-Log (SQLite, WAL) · Blobs      │
+│  vergibt seq, kennt keine App-Logik    │
+└────────────────────────────────────────┘
+```
+
+**Kernidee: Der Server ist dumm, die Clients sind schlau.** Der Server speichert Änderungen unverändert, vergibt eine fortlaufende Nummer (`seq`) und verteilt sie. Die Zusammenführung passiert deterministisch auf jedem Client. Dadurch
+- funktioniert derselbe Server für alle Apps ohne App-spezifischen Code,
+- ist Ende-zu-Ende-Verschlüsselung später möglich,
+- kann jedes Gerät auch selbst als Gegenstelle dienen (Mesh wie in focus-flow).
+
+### Pakete
+
+| Paket | Inhalt |
+|---|---|
+| `packages/eversync` | reines Dart: Datenmodell, HLC, Merge-Regeln, Protokoll, Client, Speicher-Schnittstelle. In-Memory-Speicher für Tests |
+| `packages/eversync_sqlite` | Speicher-Implementierung (sqflite bzw. sqlite3 für Desktop/Server) |
+| `packages/eversync_flutter` | optional: Lebenszyklus (App im Hintergrund, Netzwechsel), Status-Widget |
+| `server/` | Relay (Dart `shelf`, AOT-kompiliert für arm64, Docker-Image) |
+
+**Offen:** Dart für den Server (Code-Teilung mit dem Client, eine Sprache) oder Go (kleiner, schneller Start)? Empfehlung: Dart, weil die Protokoll- und Testlogik geteilt wird und focus-flow zeigt, dass Geräte selbst Server sein können.
+
+**Offen:** studiplan hat eine React-Web-App. Ein JS/TS-Client wäre später nötig, oder die Web-App nutzt weiter eine serverseitige API, die auf eversync-Daten aufsetzt.
+
+---
+
+## 5. Datenmodell
+
+### Änderung (Change)
+
+Alles, was synchronisiert wird, ist eine unveränderliche Änderung:
+
+```json
+{
+  "id": "01J8Z…",               // weltweit eindeutig, zeitlich sortierbar
+  "app": "focus-flow",          // Namensraum
+  "collection": "sessions",     // Sammlung innerhalb der App
+  "entity": "3f2c…",            // ID des Datensatzes
+  "op": "set",                  // set | delete | append | (später: add, remove, inc)
+  "fields": {"note": "…"},      // bei set: nur die geänderten Felder
+  "hlc": "2026-09-28T09:15:02.123Z-0003-a1b2",
+  "device": "a1b2…",
+  "schema": 3                   // Schemaversion der App
+}
+```
+
+Der Server ergänzt beim Empfang `seq` (fortlaufend pro Server) und `receivedAt`.
+
+### Zusammenführungsregeln pro Feld
+
+Die App deklariert pro Sammlung ein Schema:
+
+```dart
+final schema = SyncSchema(app: 'focus-flow', version: 3, collections: {
+  'sessions': Collection(fields: {
+    'subject': Field.lww(),
+    'durationSeconds': Field.lww(),
+    'note': Field.lww(),
+  }),
+  'subjects': Collection(fields: {'name': Field.lww(), 'color': Field.lww()}),
+});
+
+final streitkarte = SyncSchema(app: 'streitkarte', version: 1, collections: {
+  'events': Collection.appendOnly(),                     // Ereignisprotokoll
+  'speakerNames': Collection(fields: {'name': Field.lww()}),
+});
+```
+
+| Regel | Verhalten | Beispiel |
+|---|---|---|
+| `appendOnly` | Vereinigungsmenge, nie ändern | Streitkarte-Ereignisse, Messwerte |
+| `Field.lww` | pro Feld gewinnt die höchste HLC, Gleichstand über `device` | Titel, Notiz, Dauer |
+| Grabstein (`delete`) | Datensatz gilt als gelöscht, wenn die Löschung eine höhere HLC hat als die letzte Änderung | Session löschen |
+| `Field.orSet` (später) | Hinzufügen/Entfernen einzelner Elemente | Tags |
+| `Field.counter` (später) | Inkremente addieren | Zähler |
+| Blob-Referenz | Feld enthält SHA-256, Inhalt liegt im Blob-Store | Tonaufnahme, Foto |
+
+Anforderung an jede Regel: **kommutativ, assoziativ, idempotent**. Dann konvergieren alle Geräte, egal in welcher Reihenfolge und wie oft Änderungen ankommen. Das wird mit eigenschaftsbasierten Tests geprüft.
+
+### Lokale Tabellen im Client
+
+- `changes`: alle Änderungen (eigene und empfangene), eindeutig über `id`
+- `outbox`: IDs eigener Änderungen, die der Server noch nicht bestätigt hat
+- `cursors`: letzte empfangene `seq` pro Gegenstelle
+- `state_<collection>`: materialisierter aktueller Zustand inkl. HLC pro Feld, daraus liest die App
+- `blobs`: Hash, Größe, lokal vorhanden ja/nein, hochgeladen ja/nein
+
+### Verschachtelte Dokumente (studiplan)
+
+Ein Plan wird nicht als ein JSON-Feld gespeichert, sondern zerlegt: `plans`, `semesters` (mit `planId`), `lectures` (mit `semesterId`). Reihenfolgen werden über ein Sortierfeld abgebildet (z. B. fraktionale Indizes), nicht über Array-Positionen. Dann überschreiben sich Änderungen an verschiedenen Vorlesungen nie gegenseitig.
+
+---
+
+## 6. Protokoll
+
+```
+GET  /v1/hello                          -> {serverId, protocol, time}
+POST /v1/changes                        body: {changes: [...]}  (gzip, max. 500 pro Stapel)
+                                        -> {accepted: [ids], duplicate: [ids], rejected: [{id, reason}]}
+GET  /v1/changes?app=…&after=<seq>&limit=500
+                                        -> {changes: [...], lastSeq, more: bool}
+GET  /v1/digest?app=…&collection=…      -> {count, hash}   (Abgleich, siehe Robustheit)
+PUT  /v1/blobs/<sha256>                 (Stücke, fortsetzbar)
+GET  /v1/blobs/<sha256>
+WS   /v1/live?app=…                     -> {lastSeq}  sobald neue Änderungen da sind
+```
+
+Ablauf einer Sync-Runde:
+1. **Push:** Outbox in Stapeln senden. Bestätigte IDs aus der Outbox entfernen. Doppelte gelten als bestätigt.
+2. **Pull:** ab `cursor` abholen, lokal in *einer* Transaktion einfügen und materialisieren, **danach** den Cursor speichern.
+3. Wiederholen, solange `more: true`.
+
+Auslöser: App-Start, eigene Änderung (kurz entprellt), WebSocket-Hinweis, Netzwechsel, sonst periodisch.
+
+**Mesh-Modus:** Jedes Gerät kann dieselbe API anbieten. Die `seq` ist dann pro Gerät lokal, der Client führt je Gegenstelle einen eigenen Cursor. Weil die Zusammenführung reihenfolgeunabhängig ist, funktionieren Relay, Mesh und Mischformen mit derselben Logik.
+
+---
+
+## 7. Robustheit
+
+**Nichts geht verloren**
+- Änderung, Outbox-Eintrag und materialisierter Zustand werden in **einer** SQLite-Transaktion geschrieben.
+- Der Server bestätigt erst nach dem dauerhaften Schreiben (WAL, `synchronous=FULL`).
+- Den Cursor erst nach dem lokalen Commit speichern.
+- Unbekannte Sammlungen, Felder oder Operationen (neuere App-Version auf einem anderen Gerät) werden gespeichert und weitergereicht, nicht verworfen.
+
+**Wiederholen ist immer sicher**
+- Idempotenz über die Änderungs-ID auf Server und Client. Zustellung „mindestens einmal“ genügt.
+- Exponentielles Backoff mit Zufallsanteil.
+- Blobs in Stücken, am Ende per SHA-256 geprüft.
+
+**Fehler bemerken**
+- Prüfsumme pro Stapel.
+- Regelmäßiger Abgleich über `/v1/digest` (Anzahl + Hash über IDs). Bei Abweichung Merkle-artige Suche über Zeitbereiche, fehlende Änderungen nachladen.
+- HLC begrenzt den Einfluss falsch gehender Uhren. Änderungen mit einer HLC weit in der Zukunft (z. B. mehr als 1 Tag) werden markiert und angezeigt, nicht still übernommen.
+- Sync-Status für die UI: synchron / n Änderungen ausstehend / Server seit x nicht erreichbar / Fehler.
+
+**Der Pi ist ersetzbar**
+- Jedes Gerät hat seine Änderungen vollständig lokal. Ein neuer Server wird einfach von den Geräten neu befüllt.
+- Trotzdem: SSD statt SD-Karte, laufende Sicherung (Litestream oder nächtlicher Export auf ein anderes Gerät im Tailnet).
+- Grabsteine und Änderungen werden nur verdichtet, wenn alle bekannten Geräte über den betreffenden Stand hinaus sind.
+
+**Tests**
+- Konformitätssuite, portiert aus den focus-flow-Konflikttests (zwei/drei Geräte, offline, Löschen, Konvergenz, identische Zeitstempel).
+- Fehlerinjektion: Abbruch mitten im Push/Pull, doppelte und vertauschte Zustellung, verstellte Uhren, Server-Neustart, volle Platte.
+- Eigenschaftsbasierte Tests: zufällige Änderungsfolgen auf n simulierten Geräten, zufällige Zustellreihenfolge, am Ende identischer Zustand.
+- Alles läuft ohne Netzwerk über eine In-Memory-Transportschicht (wie `SyncApi` in focus-flow).
+
+---
+
+## 8. Sicherheit
+
+- Server bindet nur an die Tailscale-Schnittstelle oder läuft hinter `tailscale serve`. Dann liefert Tailscale die Identität des Aufrufers als Header (`Tailscale-User-Login`), und für den persönlichen Gebrauch ist kein eigenes Login nötig.
+- Für Geräte außerhalb des Tailnets oder fremde Nutzer: Token pro Gerät und App, gehasht gespeichert, widerrufbar.
+- Kein `Access-Control-Allow-Origin: *`. Web-Clients bekommen eine explizite Liste.
+- Eingehende Änderungen werden auf Größe und Form geprüft (wie `isValidStudyPlan` in studiplan), Rate-Limit pro Gerät.
+- **Offen:** Ende-zu-Ende-Verschlüsselung der `fields` (der Server braucht nur Metadaten). Sinnvoll, sobald nicht nur eigene Geräte beteiligt sind.
+
+---
+
+## 9. Migration der Apps
+
+| App | Schritte |
+|---|---|
+| **streitkarte** | Erster Nutzer. `EventLog` wird zur `appendOnly`-Sammlung, Tonaufnahmen werden Blobs. Kaum Umbau, weil schon ereignisbasiert |
+| **focus-flow** | `sessions` und `subjects` als Sammlungen mit Feld-LWW. Bestehende Daten einmalig als Änderungen mit ihrer `updatedAt` als HLC importieren. Mesh bleibt möglich, Relay kommt dazu. Server nur noch im Tailnet |
+| **studiplan** | Plan in `plans`/`semesters`/`lectures` zerlegen. Outbox behebt den Verlust von Offline-Änderungen. Der Node-Server kann bis zum JS-Client parallel weiterlaufen |
+
+---
+
+## 10. Erste Meilensteine
+
+1. **Kern ohne Netzwerk:** Datenmodell, HLC, Feld-LWW, Grabsteine, appendOnly, In-Memory-Speicher. Konformitätstests aus focus-flow portiert und grün.
+2. **Protokoll:** Push/Pull mit Cursor über In-Memory-Transport, dann HTTP. Fehlerinjektionstests.
+3. **SQLite-Speicher** mit Transaktionen und Outbox.
+4. **Server** (`shelf`) + Docker-Image für arm64, Deployment auf den Pi hinter `tailscale serve`.
+5. **Blobs.**
+6. **Erste App anbinden:** Streitkarte (einfachster Fall), danach focus-flow.
+
+**Offen vor Meilenstein 1:**
+- Lizenz (für ein späteres öffentliches Repo; MIT oder Apache 2.0)
+- Name der Server-Binary und des Docker-Images
+- Mindestversion von Dart/Flutter
