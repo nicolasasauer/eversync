@@ -13,7 +13,7 @@ final class TestHttpServer {
     server.listen((request) async {
       final body =
           request.method == 'POST' ? await utf8.decodeStream(request) : null;
-      final response = api.handle(ApiRequest(
+      final response = await api.handle(ApiRequest(
         request.method,
         request.uri.path,
         query: request.uri.queryParameters,

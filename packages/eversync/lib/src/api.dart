@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'change.dart';
 import 'protocol.dart';
+
 import 'relay.dart';
 
 /// Eine HTTP-Anfrage ohne Socket.
@@ -24,9 +25,10 @@ final class ApiResponse {
   String get bodyText => jsonEncode(body);
 }
 
-/// Routing des Sync-Protokolls auf ein [Relay], ohne Socket und damit ohne
-/// Netzwerk testbar (wie `SyncApi` in focus-flow). Ein HTTP-Server muss nur
-/// Anfragen in [ApiRequest] übersetzen und [ApiResponse] zurückschreiben.
+/// Routing des Sync-Protokolls auf ein [SyncBackend] (ein [Relay] oder ein
+/// Gerät als [ReplicaPeer]), ohne Socket und damit ohne Netzwerk testbar
+/// (wie `SyncApi` in focus-flow). Ein HTTP-Server muss nur Anfragen in
+/// [ApiRequest] übersetzen und [ApiResponse] zurückschreiben.
 ///
 /// ```
 /// GET  /v1/hello
@@ -34,19 +36,20 @@ final class ApiResponse {
 /// GET  /v1/changes?app=…&after=<seq>&limit=500
 /// ```
 final class SyncApi {
-  SyncApi(this.relay, {this.maxBodyBytes = 16 * 1024 * 1024});
+  SyncApi(this.backend, {this.maxBodyBytes = 16 * 1024 * 1024});
 
-  final Relay relay;
+  final SyncBackend backend;
 
   /// Größter erlaubter Anfragekörper.
   final int maxBodyBytes;
 
-  ApiResponse handle(ApiRequest request) {
+  Future<ApiResponse> handle(ApiRequest request) async {
     try {
       return switch ((request.method, request.path)) {
-        ('GET', '/v1/hello') => ApiResponse(200, relay.hello().toJson()),
-        ('POST', '/v1/changes') => _push(request),
-        ('GET', '/v1/changes') => _pull(request),
+        ('GET', '/v1/hello') =>
+          ApiResponse(200, (await backend.hello()).toJson()),
+        ('POST', '/v1/changes') => await _push(request),
+        ('GET', '/v1/changes') => await _pull(request),
         (_, '/v1/hello' || '/v1/changes') =>
           _error(405, 'Methode nicht erlaubt'),
         _ => _error(404, 'unbekannter Pfad'),
@@ -58,7 +61,7 @@ final class SyncApi {
     }
   }
 
-  ApiResponse _push(ApiRequest request) {
+  Future<ApiResponse> _push(ApiRequest request) async {
     final body = request.body;
     if (body == null) return _error(400, 'Körper fehlt');
     if (utf8.encode(body).length > maxBodyBytes) {
@@ -87,7 +90,7 @@ final class SyncApi {
         rejected.add(Rejection(id, 'ungültig: ${e.message}'));
       }
     }
-    final result = relay.push(valid);
+    final result = await backend.push(valid);
     return ApiResponse(
       200,
       PushResult(
@@ -98,7 +101,7 @@ final class SyncApi {
     );
   }
 
-  ApiResponse _pull(ApiRequest request) {
+  Future<ApiResponse> _pull(ApiRequest request) async {
     final app = request.query['app'];
     if (app == null || app.isEmpty) return _error(400, 'app fehlt');
     final after = int.tryParse(request.query['after'] ?? '0');
@@ -106,10 +109,9 @@ final class SyncApi {
     if (after == null || limit == null) {
       return _error(400, 'after/limit ungültig');
     }
-    final seqs = <int>[];
-    final result =
-        relay.pull(app: app, after: after, limit: limit, seqsOut: seqs);
-    return ApiResponse(200, result.toJson(seqs: seqs));
+    if (after < 0) return _error(400, 'after < 0');
+    final result = await backend.pull(app: app, after: after, limit: limit);
+    return ApiResponse(200, result.toJson());
   }
 
   static ApiResponse _error(int status, String message) =>

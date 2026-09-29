@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'change.dart';
+import 'peer.dart';
 import 'protocol.dart';
 import 'replica.dart';
 import 'transport.dart';
@@ -17,8 +18,10 @@ enum SyncState {
   /// Letzte Runde erfolgreich, nichts ausstehend.
   synced,
 
-  /// Letzte Runde erfolgreich, aber eigene Änderungen noch unbestätigt
-  /// (z. B. abgelehnt oder während der Runde entstanden).
+  /// Letzte Runde mit dem Relay erfolgreich, aber Änderungen noch
+  /// unbestätigt (z. B. während der Runde entstanden). Bei einem Gerät als
+  /// Gegenstelle gilt eine erfolgreiche Runde als [synced], auch wenn die
+  /// Outbox noch auf das Relay wartet ([SyncStatus.pendingChanges]).
   pending,
 
   /// Gegenstelle nicht erreichbar.
@@ -45,7 +48,7 @@ final class SyncStatus {
 
   final SyncState state;
 
-  /// Eigene Änderungen in der Outbox.
+  /// Änderungen, die noch keinen Server erreicht haben (Outbox).
   final int pendingChanges;
 
   /// Ende der letzten erfolgreichen Runde (korrigierte Gerätezeit, ms).
@@ -154,10 +157,12 @@ final class Backoff {
   }
 }
 
-/// Synchronisiert eine [Replica] mit einer Gegenstelle.
+/// Synchronisiert eine [Replica] mit einer Gegenstelle: einem Relay oder
+/// einem anderen Gerät ([ReplicaPeer]); die Rolle meldet `hello`.
 ///
-/// Eine Runde: `hello` (Uhrversatz messen, Server-ID prüfen), Push der
-/// Outbox, Pull ab dem Cursor. Jeder Schritt ist wiederholbar: Abbrüche an
+/// Eine Runde: `hello` (Rolle, Uhrversatz, Kennung der Gegenstelle), Push,
+/// Pull ab dem Cursor. Pro Gegenstelle ein eigener [SyncClient] mit
+/// eigenem [peer]-Namen. Jeder Schritt ist wiederholbar: Abbrüche an
 /// beliebiger Stelle verlieren nichts und erzeugen keine Duplikate.
 final class SyncClient {
   SyncClient({
@@ -202,6 +207,7 @@ final class SyncClient {
 
   String get _cursorKey => 'peer:$peer:cursor';
   String get _serverKey => 'peer:$peer:serverId';
+  String get _pushedKey => 'peer:$peer:pushed';
 
   /// Führt eine Runde aus. Läuft bereits eine, wird deren Ergebnis
   /// zurückgegeben. Wirft nie; Fehler stehen im [SyncReport] und im
@@ -218,7 +224,8 @@ final class SyncClient {
     var pulled = 0;
     var refilled = false;
     try {
-      // 1. hello: Versatz messen, Uhr korrigieren, Server-ID prüfen.
+      // 1. hello: Rolle und Versatz. Nur ein Relay ist Zeitquelle; bei einem
+      //    Gerät wird der Versatz gemeldet, die Uhr aber nicht korrigiert.
       final rawBefore = replica.nowMillis() - replica.clockOffset;
       final hello = await transport.hello();
       final rawAfter = replica.nowMillis() - replica.clockOffset;
@@ -226,12 +233,20 @@ final class SyncClient {
         throw ProtocolException(
             0, 'Protokoll ${hello.protocol} statt $protocolVersion');
       }
+      final isRelay = hello.role == PeerRole.relay;
+      if (!isRelay && hello.device == replica.deviceId) {
+        throw const ProtocolException(0, 'Sync mit sich selbst');
+      }
       final offset = hello.time - (rawBefore + rawAfter) ~/ 2;
-      final corrected = offset.abs() >= clockOffsetThreshold.inMilliseconds;
-      final reset = await replica.adjustClock(
-        offsetMillis: corrected ? offset : 0,
-        maxDrift: Duration(milliseconds: hello.maxDrift),
-      );
+      var corrected = false;
+      var reset = false;
+      if (isRelay) {
+        corrected = offset.abs() >= clockOffsetThreshold.inMilliseconds;
+        reset = await replica.adjustClock(
+          offsetMillis: corrected ? offset : 0,
+          maxDrift: Duration(milliseconds: hello.maxDrift),
+        );
+      }
       _emit(_status.copyWith(
         clockOffset: offset,
         clockCorrected: corrected,
@@ -239,32 +254,52 @@ final class SyncClient {
         lastContactAt: replica.nowMillis(),
       ));
 
-      // 2. Neuer oder unbekannter Server: Cursor zurücksetzen und alles
-      //    hochladen, was dieses Gerät kennt. Die Server-ID erst danach
+      // 2. Neue oder unbekannte Gegenstelle: Cursor zurücksetzen und alles
+      //    hochladen, was dieses Gerät kennt. Die Kennung erst danach
       //    speichern, damit ein Abbruch die Neubefüllung wiederholt.
       if (await replica.meta(_serverKey) != hello.serverId) {
         await replica.setMeta(_cursorKey, null);
-        final all = await replica.changes();
-        for (var i = 0; i < all.length; i += batchSize) {
-          final batch = all.sublist(i, min(i + batchSize, all.length));
-          final result = await transport.push(batch);
-          pushed += result.accepted.length;
-          // Eigene Änderungen, die dabei angenommen wurden, sind bestätigt.
-          await replica.acknowledge([...result.accepted, ...result.duplicate]);
+        await replica.setMeta(_pushedKey, null);
+        if (isRelay) {
+          final all = await replica.changes();
+          for (var i = 0; i < all.length; i += batchSize) {
+            final batch = all.sublist(i, min(i + batchSize, all.length));
+            final result = await transport.push(batch);
+            pushed += result.accepted.length;
+            // Was der Server angenommen hat, ist bestätigt.
+            await replica
+                .acknowledge([...result.accepted, ...result.duplicate]);
+          }
         }
+        // Bei einem Gerät erledigt das der Push ab Position 0 (Schritt 3).
         await replica.setMeta(_serverKey, hello.serverId);
         refilled = true;
       }
 
-      // 3. Push der Outbox.
+      // 3. Push. Relay: die Outbox (alles ohne Serverstempel). Gerät: das
+      //    ganze Protokoll ab dem Push-Cursor, damit auch Weitergereichtes
+      //    ankommt.
       final rejected = <Rejection>[];
-      final outbox = await replica.pending();
-      for (var i = 0; i < outbox.length; i += batchSize) {
-        final batch = outbox.sublist(i, min(i + batchSize, outbox.length));
-        final result = await transport.push(batch);
-        pushed += result.accepted.length;
-        await replica.acknowledge([...result.accepted, ...result.duplicate]);
-        rejected.addAll(result.rejected);
+      if (isRelay) {
+        final outbox = await replica.pending();
+        for (var i = 0; i < outbox.length; i += batchSize) {
+          final batch = outbox.sublist(i, min(i + batchSize, outbox.length));
+          final result = await transport.push(batch);
+          pushed += result.accepted.length;
+          await replica.acknowledge([...result.accepted, ...result.duplicate]);
+          rejected.addAll(result.rejected);
+        }
+      } else {
+        var position = int.tryParse(await replica.meta(_pushedKey) ?? '') ?? 0;
+        while (true) {
+          final batch = await replica.changesAfter(position, batchSize);
+          if (batch.isEmpty) break;
+          final result = await transport.push(batch);
+          pushed += result.accepted.length;
+          rejected.addAll(result.rejected);
+          position += batch.length;
+          await replica.setMeta(_pushedKey, '$position');
+        }
       }
 
       // 4. Pull ab dem Cursor. Daten und Cursor in einer Transaktion.
@@ -286,7 +321,7 @@ final class SyncClient {
       _emit(_status.copyWith(
         state: rejected.isNotEmpty
             ? SyncState.error
-            : pending > 0
+            : pending > 0 && isRelay
                 ? SyncState.pending
                 : SyncState.synced,
         pendingChanges: pending,

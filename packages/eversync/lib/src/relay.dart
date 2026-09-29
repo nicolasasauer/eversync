@@ -26,7 +26,7 @@ final class RelayStorage {
 /// Die Server-Logik ohne Socket: speichert Änderungen unverändert, vergibt
 /// `seq`, stempelt `receivedAt` und `maxDrift` beim ersten Empfang und
 /// verteilt die Änderungen. Kennt keine App-Logik.
-final class Relay {
+final class Relay implements SyncBackend {
   Relay({
     RelayStorage? storage,
     int Function()? clock,
@@ -45,7 +45,8 @@ final class Relay {
 
   final int Function() _clock;
 
-  Hello hello() => Hello(
+  @override
+  Future<Hello> hello() async => Hello(
         serverId: storage.serverId,
         protocol: protocolVersion,
         time: _clock(),
@@ -54,7 +55,8 @@ final class Relay {
 
   /// Nimmt Änderungen an. Bereits bekannte (gleiche ID, gleicher Inhalt)
   /// gelten als `duplicate`, gleiche ID mit anderem Inhalt wird abgelehnt.
-  PushResult push(List<Change> changes) {
+  @override
+  Future<PushResult> push(List<Change> changes) async {
     if (changes.length > maxBatchSize) {
       throw const ProtocolException(413, 'mehr als $maxBatchSize Änderungen');
     }
@@ -89,17 +91,17 @@ final class Relay {
   /// Änderungen der App [app] mit `seq > after`, höchstens [limit].
   ///
   /// [PullResult.lastSeq] ist die letzte durchsuchte `seq`, auch wenn
-  /// dazwischen Änderungen anderer Apps lagen. Mit [seqsOut] erhält der
-  /// Aufrufer die `seq` jeder gelieferten Änderung.
-  PullResult pull({
+  /// dazwischen Änderungen anderer Apps lagen.
+  @override
+  Future<PullResult> pull({
     required String app,
     int after = 0,
     int limit = maxBatchSize,
-    List<int>? seqsOut,
-  }) {
+  }) async {
     if (after < 0) throw const ProtocolException(400, 'after < 0');
     final max = limit.clamp(1, maxBatchSize);
     final out = <Change>[];
+    final seqs = <int>[];
     var seq = after;
     final last = storage.lastSeq;
     while (seq < last && out.length < max) {
@@ -107,9 +109,9 @@ final class Relay {
       final change = storage._log[seq - 1];
       if (change.app == app) {
         out.add(change);
-        seqsOut?.add(seq);
+        seqs.add(seq);
       }
     }
-    return PullResult(changes: out, lastSeq: seq, more: seq < last);
+    return PullResult(changes: out, lastSeq: seq, more: seq < last, seqs: seqs);
   }
 }

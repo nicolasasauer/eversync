@@ -183,7 +183,7 @@ Anforderung an jede Regel: **kommutativ, assoziativ, idempotent**. Dann konvergi
 ### Lokale Tabellen im Client
 
 - `changes`: alle Änderungen (eigene und empfangene), eindeutig über `id`
-- `outbox`: IDs eigener Änderungen, die der Server noch nicht bestätigt hat
+- `outbox`: IDs aller Änderungen ohne Serverstempel, die der Server noch nicht bestätigt hat: eigene und direkt von anderen Geräten empfangene. So erreicht auch eine Änderung aus dem Mesh das Relay, wenn ihr Autor selbst nie mit dem Relay spricht. Eine gestempelte Kopie, die auf anderem Weg ankommt, erledigt den Eintrag ebenfalls.
 - `cursors`: letzte empfangene `seq` pro Gegenstelle
 - `state_<collection>`: materialisierter aktueller Zustand inkl. HLC pro Feld, daraus liest die App
 - `blobs`: Hash, Größe, lokal vorhanden ja/nein, hochgeladen ja/nein
@@ -215,7 +215,13 @@ Ablauf einer Sync-Runde:
 
 Auslöser: App-Start, eigene Änderung (kurz entprellt), WebSocket-Hinweis, Netzwechsel, sonst periodisch.
 
-**Mesh-Modus:** Jedes Gerät kann dieselbe API anbieten. Die `seq` ist dann pro Gerät lokal, der Client führt je Gegenstelle einen eigenen Cursor. Weil die Zusammenführung reihenfolgeunabhängig ist, funktionieren Relay, Mesh und Mischformen mit derselben Logik.
+**Mesh-Modus:** Jedes Gerät kann dieselbe API anbieten (`ReplicaPeer`). `hello` meldet dann `role: device` und die Gerätekennung; ohne `role` gilt die Gegenstelle als Relay. Der Client führt je Gegenstelle einen eigenen Cursor. Weil die Zusammenführung reihenfolgeunabhängig ist, funktionieren Relay, Mesh und Mischformen mit derselben Logik. Unterschiede zu einem Relay (umgesetzt):
+- `seq` ist die Position im lokalen Protokoll des Geräts. Jede neue Änderung und jeder nachgetragene Serverstempel belegt eine neue Position. Nur so bekommt eine Gegenstelle, deren Cursor schon hinter der Änderung steht, den Stempel auch mit.
+- Push an ein Gerät: das ganze lokale Protokoll ab einem eigenen Push-Cursor, also auch Weitergereichtes (A – B – C). Push an das Relay: die Outbox.
+- Ein Gerät stempelt nicht und ist keine Zeitquelle. Der Client misst den Versatz nur und meldet ihn; seine Uhr korrigiert er allein nach dem Relay.
+- `serverId` eines Geräts ist die Kennung seines Speichers. Nach gelöschten App-Daten ist es eine neue Gegenstelle und wird neu befüllt.
+- Sync mit sich selbst wird abgelehnt (wie in focus-flow).
+- Noch offen für den Mesh-Betrieb in Apps: HTTP-Server auf dem Gerät (mit Meilenstein 4), Geräte finden und Anfragen prüfen (Tailscale-Identität), dazu die beiden **Offen**-Punkte zu Uhren ohne Server in Abschnitt 7.
 
 ---
 
@@ -247,7 +253,7 @@ Auslöser: App-Start, eigene Änderung (kurz entprellt), WebSocket-Hinweis, Netz
   - *Bestätigen* erzeugt eine neue Änderung mit aktueller HLC und gleichem Inhalt. *Verwerfen* lässt die Änderung dauerhaft in Quarantäne. Beide Entscheidungen werden als Änderung (`resolve` in der reservierten Sammlung `_eversync`) an alle Geräte verteilt; die jüngste Entscheidung gilt. Das Original bleibt in jedem Fall in Quarantäne. Es gibt keine automatische Freigabe.
   - `appendOnly`: anwenden und markieren.
   - Änderungen ohne Serverstempel (nur lokal oder direkt zwischen Geräten) kommen nie in Quarantäne. **Offen:** Quarantäne im Mesh-Modus ohne Server.
-  - Grenze ohne Server: Eine nachgehende Uhr (mehr als `maxDrift`) darf die HLC nicht auf empfangene Stände nachziehen. Ändert dieses Gerät danach denselben Wert, verliert seine Änderung gegen die gesehene. Mit Server passiert das nicht, weil `hello` den Versatz vor jedem Empfang korrigiert. Im Mesh-Modus bräuchte es einen Zeitabgleich zwischen den Geräten (Teil des offenen Punkts oben).
+  - **Offen:** Grenze ohne Server: Eine nachgehende Uhr (mehr als `maxDrift`) darf die HLC nicht auf empfangene Stände nachziehen. Ändert dieses Gerät danach denselben Wert, verliert seine Änderung gegen die gesehene. Mit Server passiert das nicht, weil `hello` den Versatz vor jedem Empfang korrigiert. Im Mesh-Modus bräuchte es einen Zeitabgleich zwischen den Geräten.
 
 **Der Pi ist ersetzbar**
 - Jedes Gerät hat seine Änderungen vollständig lokal. Ein neuer Server wird einfach von den Geräten neu befüllt.
@@ -299,5 +305,5 @@ Auslöser: App-Start, eigene Änderung (kurz entprellt), WebSocket-Hinweis, Netz
 
 **Stand:**
 - Meilenstein 1 ist umgesetzt (`packages/eversync`).
-- Meilenstein 2 ist umgesetzt: `Relay` (Server-Logik ohne Socket, im Speicher), `SyncApi` (Routing ohne Socket), `InMemoryTransport`, `HttpTransport` (`package:eversync/http.dart`), `SyncClient` mit Cursor pro Gegenstelle, Neubefüllung bei neuer Server-ID, Sync-Status und Backoff. Dazu Uhrversatz, HLC-Begrenzung und Quarantäne wie in Abschnitt 7 beschrieben. Fehlerinjektion: verlorene Anfragen und Antworten, doppelte und vertauschte Zustellung, volle Platte (auch nur bei Daten-Transaktionen), Server-Neustart, Datenverlust am Server, verstellte Uhren; zusätzlich eigenschaftsbasiert.
+- Meilenstein 2 ist umgesetzt, einschließlich Geräten als Gegenstelle (`ReplicaPeer`, siehe **Mesh-Modus** in Abschnitt 6): `Relay` (Server-Logik ohne Socket, im Speicher), `SyncApi` (Routing ohne Socket), `InMemoryTransport`, `HttpTransport` (`package:eversync/http.dart`), `SyncClient` mit Cursor pro Gegenstelle, Neubefüllung bei neuer Server-ID, Sync-Status und Backoff. Dazu Uhrversatz, HLC-Begrenzung und Quarantäne wie in Abschnitt 7 beschrieben. Fehlerinjektion: verlorene Anfragen und Antworten, doppelte und vertauschte Zustellung, volle Platte (auch nur bei Daten-Transaktionen), Server-Neustart, Datenverlust am Server, verstellte Uhren; zusätzlich eigenschaftsbasiert.
 - Aus Abschnitt 6 noch nicht umgesetzt: gzip, Prüfsumme pro Stapel, `/v1/digest`, `/v1/live`, Blobs, Anmeldung. Die Auslöser (App-Start, entprellt nach Änderung, Netzwechsel) gehören zu `eversync_flutter`; `SyncClient.nextRetryDelay` liefert dafür das Backoff.

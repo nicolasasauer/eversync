@@ -6,6 +6,15 @@ const int protocolVersion = 1;
 /// Höchstzahl an Änderungen pro Stapel (Push und Pull).
 const int maxBatchSize = 500;
 
+/// Rolle einer Gegenstelle.
+enum PeerRole {
+  /// Relay (Server): stempelt Änderungen, gilt als Zeitquelle.
+  relay,
+
+  /// Ein anderes Gerät (Mesh): stempelt nicht, ist keine Zeitquelle.
+  device,
+}
+
 /// Antwort auf `GET /v1/hello`.
 final class Hello {
   const Hello({
@@ -13,13 +22,22 @@ final class Hello {
     required this.protocol,
     required this.time,
     required this.maxDrift,
+    this.role = PeerRole.relay,
+    this.device,
   });
 
+  /// Fehlt `role`, ist die Gegenstelle ein Relay.
   factory Hello.fromJson(Map<String, Object?> json) => Hello(
         serverId: _get<String>(json, 'serverId'),
         protocol: _get<int>(json, 'protocol'),
         time: _get<int>(json, 'time'),
         maxDrift: _get<int>(json, 'maxDrift'),
+        role: switch (json['role']) {
+          null || 'relay' => PeerRole.relay,
+          'device' => PeerRole.device,
+          final other => throw FormatException('unbekannte Rolle: $other'),
+        },
+        device: json['device'] is String ? json['device']! as String : null,
       );
 
   /// Kennung der Server-Instanz. Ändert sie sich (neuer Server, Daten
@@ -34,11 +52,19 @@ final class Hello {
   /// Erlaubter Vorlauf von HLCs gegenüber der Serverzeit in Millisekunden.
   final int maxDrift;
 
+  final PeerRole role;
+
+  /// Bei [PeerRole.device]: Gerätekennung, zum Schutz vor Sync mit sich
+  /// selbst.
+  final String? device;
+
   Map<String, Object?> toJson() => {
         'serverId': serverId,
         'protocol': protocol,
         'time': time,
         'maxDrift': maxDrift,
+        'role': role.name,
+        if (device != null) 'device': device,
       };
 }
 
@@ -95,6 +121,7 @@ final class PullResult {
     required this.changes,
     required this.lastSeq,
     required this.more,
+    this.seqs,
   });
 
   /// Liest die Antwort. `seq` der einzelnen Änderungen wird ignoriert; der
@@ -116,14 +143,35 @@ final class PullResult {
   /// Ob weitere Änderungen bereitliegen.
   final bool more;
 
-  Map<String, Object?> toJson({List<int>? seqs}) => {
+  /// Optional die `seq` jeder Änderung (nur zur Information in der
+  /// Antwort; beim Lesen ignoriert).
+  final List<int>? seqs;
+
+  Map<String, Object?> toJson() => {
         'changes': [
           for (var i = 0; i < changes.length; i++)
-            {...changes[i].toJson(), if (seqs != null) 'seq': seqs[i]},
+            {...changes[i].toJson(), if (seqs != null) 'seq': seqs![i]},
         ],
         'lastSeq': lastSeq,
         'more': more,
       };
+}
+
+/// Was eine Gegenstelle anbietet: ein Relay oder ein Gerät. [SyncApi]
+/// macht daraus das HTTP-Protokoll.
+abstract interface class SyncBackend {
+  Future<Hello> hello();
+
+  /// Höchstens [maxBatchSize] Änderungen, sonst [ProtocolException] 413.
+  Future<PushResult> push(List<Change> changes);
+
+  /// Änderungen der App [app] mit `seq > after`. [PullResult.lastSeq] ist
+  /// der Cursor für die nächste Anfrage.
+  Future<PullResult> pull({
+    required String app,
+    int after = 0,
+    int limit = maxBatchSize,
+  });
 }
 
 /// Fehler, den eine Gegenstelle gemeldet hat (HTTP-Status ≠ 2xx).

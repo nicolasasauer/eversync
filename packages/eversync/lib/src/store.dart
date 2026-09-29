@@ -24,14 +24,29 @@ abstract interface class StoreTransaction {
   Future<void> insertChange(Change change);
 
   /// Ersetzt eine vorhandene Änderung gleicher ID (nur um den Serverstempel
-  /// zu ergänzen). Die Position im Protokoll bleibt.
+  /// zu ergänzen). Die bisherige Position bleibt, zusätzlich belegt die
+  /// Änderung eine neue Position am Ende, damit Gegenstellen, deren Cursor
+  /// schon dahinter steht, den Stempel auch bekommen.
   Future<void> replaceChange(Change change);
 
   /// Alle Änderungen eines Datensatzes in Speicherreihenfolge.
   Future<List<Change>> changesFor(String collection, String entity);
 
-  /// Alle Änderungen in der Reihenfolge, in der sie gespeichert wurden.
+  /// Alle Änderungen (je einmal) in der Reihenfolge, in der sie zuerst
+  /// gespeichert wurden, jeweils in der aktuellen Fassung.
   Future<List<Change>> changes();
+
+  /// Anzahl der belegten Positionen im Protokoll (siehe [changesAfter]).
+  Future<int> changeCount();
+
+  /// Die Einträge ab Position `position + 1` (1-basiert), höchstens
+  /// [limit], jeweils in der aktuellen Fassung der Änderung.
+  ///
+  /// Jede neue Änderung und jeder nachgetragene Serverstempel belegt eine
+  /// neue Position; dieselbe Änderung kann also mehrfach vorkommen.
+  /// Positionen sind stabil (das Protokoll wächst nur) und taugen deshalb
+  /// als Cursor für Gegenstellen.
+  Future<List<Change>> changesAfter(int position, int limit);
 
   /// Materialisierter Zustand eines Datensatzes oder `null`.
   Future<EntityState?> entity(String collection, String entity);
@@ -47,8 +62,8 @@ abstract interface class StoreTransaction {
   /// dem Protokoll).
   Future<void> clearEntities();
 
-  /// IDs eigener Änderungen, die noch nicht bestätigt sind, in
-  /// Einfügereihenfolge.
+  /// IDs der Änderungen, die noch keinen Server erreicht haben (eigene und
+  /// direkt von Geräten empfangene), in Einfügereihenfolge.
   Future<List<String>> outbox();
 
   Future<void> addToOutbox(String changeId);
@@ -175,6 +190,7 @@ final class _MemoryTransaction implements StoreTransaction {
     }
     _wroteChanges = true;
     _d.changes[change.id] = change;
+    _d.changeOrder.add(change.id);
   }
 
   @override
@@ -184,8 +200,24 @@ final class _MemoryTransaction implements StoreTransaction {
       ];
 
   @override
-  Future<List<Change>> changes() async =>
-      [for (final id in _d.changeOrder) _d.changes[id]!];
+  Future<List<Change>> changes() async {
+    final seen = <String>{};
+    return [
+      for (final id in _d.changeOrder)
+        if (seen.add(id)) _d.changes[id]!,
+    ];
+  }
+
+  @override
+  Future<int> changeCount() async => _d.changeOrder.length;
+
+  @override
+  Future<List<Change>> changesAfter(int position, int limit) async {
+    final order = _d.changeOrder;
+    final start = position.clamp(0, order.length);
+    final end = (start + limit).clamp(start, order.length);
+    return [for (final id in order.sublist(start, end)) _d.changes[id]!];
+  }
 
   @override
   Future<EntityState?> entity(String collection, String entity) async =>

@@ -174,6 +174,33 @@ final class SyncDevice {
 
   Future<SyncReport> sync() => client.sync();
 
+  final Map<String, (SyncClient, FaultyTransport)> _peers = {};
+
+  /// Verbindung zu einem anderen Gerät (Mesh), mit eigener Fehlerinjektion.
+  (SyncClient, FaultyTransport) peerLink(SyncDevice other,
+      {Random? faultRandom,
+      double faultRate = 0,
+      int batchSize = maxBatchSize}) {
+    return _peers.putIfAbsent(other.id, () {
+      final faults = FaultyTransport(
+          InMemoryTransport.backend(ReplicaPeer(other.replica)),
+          random: faultRandom,
+          rate: faultRate);
+      return (
+        SyncClient(
+          replica: replica,
+          transport: faults,
+          peer: 'device:${other.id}',
+          batchSize: batchSize,
+        ),
+        faults,
+      );
+    });
+  }
+
+  /// Eine Runde direkt mit einem anderen Gerät.
+  Future<SyncReport> syncWith(SyncDevice other) => peerLink(other).$1.sync();
+
   Future<Map<String, Object?>?> values(String collection, String entity) =>
       device.values(collection, entity);
 }

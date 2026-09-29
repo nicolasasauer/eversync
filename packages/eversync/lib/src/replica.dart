@@ -111,6 +111,11 @@ final class Replica {
   /// Aktueller Stand der Uhr dieses Geräts.
   Hlc get clock => _clock.last;
 
+  /// Wie weit empfangene Zeitstempel die Uhr höchstens vor die
+  /// (korrigierte) Wanduhr ziehen dürfen.
+  Duration get maxClockDrift =>
+      Duration(milliseconds: _clock.maxDriftMillis ?? 0);
+
   /// Aktuell angewandte Korrektur der Wanduhr in Millisekunden.
   int get clockOffset => _clock.offsetMillis;
 
@@ -251,6 +256,8 @@ final class Replica {
           if (existing.server == null && stamp != null) {
             final stamped = existing.withServerStamp(stamp);
             await tx.replaceChange(stamped);
+            // Hat einen Server erreicht, muss nicht mehr hin.
+            await tx.removeFromOutbox(stamped.id);
             if (_isQuarantined(stamped)) {
               quarantined.add(change.id);
               await _rematerialize(tx, stamped.collection, stamped.entity);
@@ -265,6 +272,9 @@ final class Replica {
         // Quarantäne-Grenze und könnten selbst hineinrutschen.
         if (!change.isFutureDated) _clock.observe(change.hlc);
         await tx.insertChange(change);
+        // Direkt von einem Gerät empfangen und noch ohne Serverstempel: an
+        // den Server weiterreichen, sobald einer erreichbar ist.
+        if (change.server == null) await tx.addToOutbox(change.id);
         await _materialize(tx, change);
         accepted.add(change.id);
         if (_isQuarantined(change)) quarantined.add(change.id);
@@ -359,7 +369,10 @@ final class Replica {
   // Outbox
   // ---------------------------------------------------------------------
 
-  /// Eigene Änderungen, die noch nicht bestätigt sind, in Erzeugungsreihenfolge.
+  /// Änderungen, die noch keinen Server erreicht haben, in
+  /// Speicherreihenfolge: eigene und direkt von anderen Geräten empfangene.
+  /// Ein Server bestätigt sie beim Push; eine gestempelte Kopie, die auf
+  /// anderem Weg ankommt, erledigt sie ebenfalls.
   Future<List<Change>> pending() => _store.transaction((tx) async => [
         for (final id in await tx.outbox()) (await tx.change(id))!,
       ]);
@@ -382,6 +395,27 @@ final class Replica {
   /// Speicherreihenfolge, einschließlich unbekannter Sammlungen und
   /// Operationen.
   Future<List<Change>> changes() => _store.transaction((tx) => tx.changes());
+
+  /// Anzahl der Änderungen im Protokoll (siehe [changesAfter]).
+  Future<int> changeCount() => _store.transaction((tx) => tx.changeCount());
+
+  /// Höchstens [limit] Änderungen ab Protokollposition `position + 1`.
+  /// Positionen sind stabil und dienen Gegenstellen als Cursor.
+  Future<List<Change>> changesAfter(int position, int limit) =>
+      _store.transaction((tx) => tx.changesAfter(position, limit));
+
+  /// Kennung dieses Speichers als Gegenstelle. Wird beim ersten Aufruf
+  /// erzeugt und gespeichert; ein gelöschter Speicher bekommt eine neue, und
+  /// die anderen Geräte befüllen ihn neu.
+  Future<String> storeId() => _store.transaction((tx) async {
+        final existing = await tx.meta(_storeIdKey);
+        if (existing != null) return existing;
+        final id = _ids.next();
+        await tx.setMeta(_storeIdKey, id);
+        return id;
+      });
+
+  static const String _storeIdKey = 'self:storeId';
 
   /// Liest einen Metadaten-Eintrag (siehe [receive]).
   Future<String?> meta(String key) => _store.transaction((tx) => tx.meta(key));

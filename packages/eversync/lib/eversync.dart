@@ -3,7 +3,8 @@
 /// Kern ohne Netzwerkzwang: Datenmodell, Hybrid Logical Clock,
 /// Last-Write-Wins pro Feld, Grabsteine, `appendOnly`-Sammlungen,
 /// Quarantäne zukunftsdatierter Änderungen, In-Memory-Speicher, Protokoll,
-/// Relay-Logik ohne Socket, In-Memory-Transport und Sync-Client.
+/// Relay-Logik ohne Socket, Geräte als Gegenstelle (Mesh), In-Memory-Transport
+/// und Sync-Client.
 ///
 /// Der HTTP-Transport liegt in `package:eversync/http.dart`.
 library;
@@ -14,13 +15,16 @@ export 'src/hlc.dart' show Hlc, HlcClock, maxHlcCounter;
 export 'src/ids.dart' show IdGenerator;
 export 'src/json.dart' show canonicalJson;
 export 'src/merge.dart' show EntityState, FieldValue, affectsState, mergeChange;
+export 'src/peer.dart' show ReplicaPeer;
 export 'src/protocol.dart'
     show
         Hello,
+        PeerRole,
         ProtocolException,
         PullResult,
         PushResult,
         Rejection,
+        SyncBackend,
         maxBatchSize,
         protocolVersion;
 export 'src/relay.dart' show Relay, RelayStorage;

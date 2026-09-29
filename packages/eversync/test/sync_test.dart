@@ -73,7 +73,7 @@ void main() {
       final a = await SyncDevice.create('a', server);
       final c = await a.replica.set('sessions', 's1', {'note': 'echt'});
       // Ein anderes Gerät hat dieselbe ID mit anderem Inhalt hochgeladen.
-      server.relay.push([
+      await server.relay.push([
         Change.fromJson(c.toJson()..['fields'] = {'note': 'anders'}),
       ]);
       final report = await a.sync();

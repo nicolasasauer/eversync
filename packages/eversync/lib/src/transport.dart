@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'api.dart';
 import 'change.dart';
 import 'protocol.dart';
+import 'peer.dart';
 import 'relay.dart';
 
 /// Verbindung eines Geräts zu einer Gegenstelle (Relay oder später ein
@@ -29,15 +30,19 @@ final class InMemoryTransport implements SyncTransport {
   /// Bequemer Aufbau direkt auf einem [Relay].
   InMemoryTransport.relay(Relay relay) : api = SyncApi(relay);
 
+  /// Bequemer Aufbau auf einer beliebigen Gegenstelle, z. B. einem Gerät
+  /// als [ReplicaPeer].
+  InMemoryTransport.backend(SyncBackend backend) : api = SyncApi(backend);
+
   final SyncApi api;
 
   @override
   Future<Hello> hello() async =>
-      Hello.fromJson(_call(const ApiRequest('GET', '/v1/hello')));
+      Hello.fromJson(await _call(const ApiRequest('GET', '/v1/hello')));
 
   @override
   Future<PushResult> push(List<Change> changes) async =>
-      PushResult.fromJson(_call(ApiRequest('POST', '/v1/changes',
+      PushResult.fromJson(await _call(ApiRequest('POST', '/v1/changes',
           body: jsonEncode({
             'changes': [for (final c in changes) c.toJson()],
           }))));
@@ -48,14 +53,14 @@ final class InMemoryTransport implements SyncTransport {
     required int after,
     int limit = maxBatchSize,
   }) async =>
-      PullResult.fromJson(_call(ApiRequest('GET', '/v1/changes', query: {
+      PullResult.fromJson(await _call(ApiRequest('GET', '/v1/changes', query: {
         'app': app,
         'after': '$after',
         'limit': '$limit',
       })));
 
-  Map<String, Object?> _call(ApiRequest request) {
-    final response = api.handle(request);
+  Future<Map<String, Object?>> _call(ApiRequest request) async {
+    final response = await api.handle(request);
     // Über die Leitung geht nur Text.
     final decoded = jsonDecode(response.bodyText) as Map<String, Object?>;
     if (response.status < 200 || response.status >= 300) {

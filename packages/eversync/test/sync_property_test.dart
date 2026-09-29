@@ -1,7 +1,8 @@
 /// Eigenschaftsbasierte Tests für Sync über das Relay.
 ///
 /// Zufällige Änderungen auf n Geräten mit verstellten Uhren (auch einen Tag
-/// vor oder Stunden nach), zufällige Sync-Runden mit eingeschleusten Fehlern
+/// vor oder Stunden nach), zufällige Sync-Runden mit dem Relay und direkt
+/// zwischen Geräten (Mesh), jeweils mit eingeschleusten Fehlern
 /// (verlorene Anfragen und Antworten, doppelte und vertauschte Zustellung,
 /// volle Platte, Server-Neustart), Neustarts vor dem ersten hello,
 /// Bestätigen und Verwerfen in der Quarantäne. Danach zwei fehlerfreie Runden.
@@ -35,6 +36,8 @@ final _schema = SyncSchema(app: 'prop', version: 1, collections: {
   }),
   'log': Collection.appendOnly(),
 });
+
+const _maxDriftMs = 5 * 60 * 1000;
 
 const _skews = [
   Duration.zero,
@@ -72,8 +75,18 @@ Future<List<SyncDevice>> _simulate(int seed, TestServer server) async {
       await d.replica.delete('records', entity);
     } else if (roll < 45) {
       await d.replica.append('log', {'v': r.nextInt(100)});
-    } else if (roll < 70) {
+    } else if (roll < 60) {
       await d.sync();
+    } else if (roll < 70) {
+      // Direkt mit einem anderen Gerät (Mesh), ebenfalls mit Fehlern.
+      final other = devices[r.nextInt(n)];
+      if (!identical(other, d)) {
+        final (client, _) = d.peerLink(other,
+            faultRandom: Random(seed * 97 + step),
+            faultRate: r.nextDouble() * 0.4,
+            batchSize: 1 + r.nextInt(6));
+        await client.sync();
+      }
     } else if (roll < 78) {
       // Zeit vergeht für alle, manchmal springt eine Geräteuhr zusätzlich.
       advanceAll(
@@ -203,14 +216,18 @@ void main() {
       expect(canonicalJson(visible), canonicalJson(_referenceRecords(changes)),
           reason: reason);
 
-      // Kein Gerät hat seine Uhr über jetzt + maxDrift hinaus gezogen, außer
-      // durch eigene Uhrfehler (dann ist die Korrektur beim nächsten hello
-      // wirksam und die Uhr zurückgesetzt).
+      // Keine Uhr liegt weiter als maxDrift vor der eigenen Zeit des Geräts.
+      // Die eigene Zeit weicht nach dem letzten hello höchstens um die
+      // Korrekturschwelle (1 Minute) von der Serverzeit ab; größere
+      // Abweichungen sind korrigiert, eine vorgelaufene Uhr zurückgesetzt.
       for (final d in devices) {
+        expect(d.replica.clock.millis,
+            lessThanOrEqualTo(d.replica.nowMillis() + _maxDriftMs),
+            reason: '$reason ${d.id}');
         expect(
-            d.replica.clock.millis,
-            lessThanOrEqualTo(server.clock.millis +
-                const Duration(minutes: 5).inMilliseconds),
+            d.replica.nowMillis(),
+            lessThan(server.clock.millis +
+                const Duration(minutes: 1).inMilliseconds),
             reason: '$reason ${d.id}');
       }
     }

@@ -59,21 +59,39 @@ void main() {
   });
 
   group('Outbox', () {
-    test('eigene Änderungen bleiben bis zur Bestätigung', () async {
+    test('alles ohne Serverstempel bleibt bis zur Bestätigung', () async {
       final a = await Device.create('a');
       final b = await Device.create('b');
       final c1 = await a.replica.set('sessions', 's1', {'note': '1'});
       final c2 = await a.replica.delete('sessions', 's1');
-      await b.replica.set('sessions', 's2', {'note': 'b'});
+      final fromB = await b.replica.set('sessions', 's2', {'note': 'b'});
       await syncPair(a, b);
-      // Empfangene Änderungen landen nicht in der eigenen Outbox.
-      expect([for (final c in await a.replica.pending()) c.id], [c1.id, c2.id]);
+      // Direkt von B empfangen und ohne Serverstempel: A reicht es später
+      // an den Server weiter.
+      expect([for (final c in await a.replica.pending()) c.id],
+          [c1.id, c2.id, fromB.id]);
       await a.replica.acknowledge([c1.id, 'unbekannt']);
-      expect([for (final c in await a.replica.pending()) c.id], [c2.id]);
+      expect(
+          [for (final c in await a.replica.pending()) c.id], [c2.id, fromB.id]);
       await a.replica.acknowledge([c2.id]);
+      // Eine gestempelte Kopie erledigt den Eintrag ebenfalls.
+      await a.replica.receive([
+        fromB.withServerStamp(ServerStamp(receivedAt: baseMillis, maxDrift: 0)),
+      ]);
       expect(await a.replica.pending(), isEmpty);
       // Bestätigt heißt nicht vergessen.
       expect(await a.replica.changes(), hasLength(3));
+    });
+
+    test('gestempelt empfangene Änderungen kommen nicht in die Outbox',
+        () async {
+      final a = await Device.create('a');
+      final b = await Device.create('b');
+      final c = await b.replica.set('sessions', 's1', {'note': 'x'});
+      await a.replica.receive([
+        c.withServerStamp(ServerStamp(receivedAt: baseMillis, maxDrift: 0)),
+      ]);
+      expect(await a.replica.pending(), isEmpty);
     });
   });
 

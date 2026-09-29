@@ -13,9 +13,10 @@ Netzwerk; der HTTP-Transport liegt getrennt in `package:eversync/http.dart`.
 
 **Protokoll**
 - `Relay`: Server-Logik ohne Socket (speichert, vergibt `seq`, stempelt), kennt keine App-Logik
-- `SyncApi`: Routing `GET /v1/hello`, `POST /v1/changes`, `GET /v1/changes` ohne Socket
+- `ReplicaPeer`: ein Gerät als Gegenstelle (Mesh), dieselbe API wie das Relay
+- `SyncApi`: Routing `GET /v1/hello`, `POST /v1/changes`, `GET /v1/changes` ohne Socket, auf einem `SyncBackend` (Relay oder Gerät)
 - `SyncTransport`: `InMemoryTransport` (ohne Netzwerk) und `HttpTransport` (`package:eversync/http.dart`)
-- `SyncClient`: Runde aus hello (Uhrversatz, Server-ID), Push der Outbox, Pull ab Cursor; `SyncStatus` für die Oberfläche; `Backoff`
+- `SyncClient`: Runde aus hello (Rolle, Uhrversatz, Kennung der Gegenstelle), Push, Pull ab Cursor; ein Client pro Gegenstelle; `SyncStatus` für die Oberfläche; `Backoff`
 
 ```dart
 // Vollständig in example/main.dart
@@ -41,5 +42,6 @@ EVERSYNC_PROPERTY_SEED=123 dart test test/sync_property_test.dart
 - `test/conformance_test.dart`: Szenarien nach focus-flow (zwei/drei Geräte, offline, Löschen, Reihenfolge, identische Zeitstempel) plus Uhren, Unbekanntes und `appendOnly`
 - `test/convergence_property_test.dart`: zufällige Änderungen auf n Geräten, unordentliche Zustellung mit Duplikaten, Vergleich mit einem unabhängigen Referenzmodell
 - `test/sync_test.dart`: Push/Pull mit Cursor, Uhrversatz, Quarantäne, Fehlerinjektion (verlorene Anfragen und Antworten, volle Platte, Server-Neustart, Datenverlust am Server)
-- `test/sync_property_test.dart`: zufällige Sync-Runden mit Fehlern, verstellten Uhren und Quarantäne-Entscheidungen gegen ein Referenzmodell
+- `test/sync_property_test.dart`: zufällige Sync-Runden mit Relay und Mesh, mit Fehlern, verstellten Uhren und Quarantäne-Entscheidungen gegen ein Referenzmodell
+- `test/peer_test.dart`: Geräte als Gegenstelle, Weiterreichen, gemischt mit dem Relay, Fehlerinjektion im Mesh
 - `test/http_test.dart`: dasselbe Protokoll über echtes HTTP (Loopback)
