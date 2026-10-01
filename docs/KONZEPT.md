@@ -286,6 +286,16 @@ Auslöser: App-Start, eigene Änderung (kurz entprellt), WebSocket-Hinweis, Netz
 | **focus-flow** | `sessions` und `subjects` als Sammlungen mit Feld-LWW. Bestehende Daten einmalig als Änderungen mit ihrer `updatedAt` als HLC importieren. Mesh bleibt möglich, Relay kommt dazu. Server nur noch im Tailnet |
 | **studiplan** | Plan in `plans`/`semesters`/`lectures` zerlegen. Outbox behebt den Verlust von Offline-Änderungen. Der Node-Server kann bis zum JS-Client parallel weiterlaufen |
 
+**studiplan im Detail (Stand 01.10.2026):**
+- Bereits vorbereitet: Ausstehende Speichervorgänge werden wiederholt, bevor der Abruf den lokalen Plan ersetzt (Flutter wie Web). Neue Pläne bekommen zufällige Semester-IDs, sodass unabhängig angelegte Pläne nicht zusammenfallen. Ältere Pläne tragen weiterhin `semester-1` … `semester-n`. Innerhalb eines Plans ist das eindeutig und genügt für den Import.
+- Felder: Vorlesungen sind flach (`name`, `ects`, `examDate`, `season`, `color`, `passed`, `grade`, `oralExam`, `description`) und werden je ein `Field.lww()`. Der Parkplatz ist kein eigenes Array mehr, sondern `semesterId = null`. Verschieben ändert damit nur ein Feld.
+- Reihenfolge: Heute zählt die Array-Position (`sortSemesterLectures` sortiert sie dauerhaft um). Beim Import wird daraus ein Sortierfeld.
+- Verwaiste Vorlesungen: Löscht ein Gerät ein Semester, während ein anderes eine Vorlesung hineinlegt, zeigt die Vorlesung auf einen Grabstein. Regel in der App: Vorlesungen ohne existierendes Semester erscheinen im Parkplatz.
+- `importJson` und `initializePlan` ersetzen heute den ganzen Plan. Sie müssen in `set`/`delete` gegen den aktuellen Stand übersetzt werden.
+- Konten: studiplan hat mehrere Benutzer pro Server. eversync braucht dafür einen Namensraum pro Konto (z. B. `studiplan/<user>`) oder Zugriffsrechte im Server. **Offen.**
+- Dart-Version: Die CI von studiplan baut mit Flutter 3.22 (Dart 3.4), eversync verlangt Dart 3.5. Vor der Anbindung muss studiplan auf mindestens Flutter 3.24 gehen.
+- Web-App: Solange sie über `/api/plan/:username` ganze Pläne schreibt, überschreibt sie zusammengeführte Änderungen (siehe **Offen** in Abschnitt 4).
+
 ---
 
 ## 10. Erste Meilensteine
