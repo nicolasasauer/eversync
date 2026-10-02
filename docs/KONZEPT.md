@@ -277,7 +277,11 @@ Auslöser: App-Start, eigene Änderung (kurz entprellt), WebSocket-Hinweis, Netz
 - Reihenfolge: Heute zählt die Array-Position (`sortSemesterLectures` sortiert sie dauerhaft um). Beim Import wird daraus ein Sortierfeld.
 - Verwaiste Vorlesungen: Löscht ein Gerät ein Semester, während ein anderes eine Vorlesung hineinlegt, zeigt die Vorlesung auf einen Grabstein. Regel in der App: Vorlesungen ohne existierendes Semester erscheinen im Parkplatz.
 - `importJson` und `initializePlan` ersetzen heute den ganzen Plan. Sie müssen in `set`/`delete` gegen den aktuellen Stand übersetzt werden.
-- Konten: studiplan hat mehrere Benutzer pro Server. eversync braucht dafür einen Namensraum pro Konto (z. B. `studiplan/<user>`) oder Zugriffsrechte im Server. **Offen.**
+- Konten (entschieden 02.10.2026): Ein Konto entspricht einem Studium (z. B. Bachelor und Master getrennt). Man legt Konten selbst in der App an. Die App startet ohne Konto im lokalen Modus, die Freigabe für andere Geräte kommt später (in studiplan umgesetzt mit „Mit Server synchronisieren“).
+  - Jedes Konto ist ein eigener Namensraum, z. B. `app = "studiplan/<konto>"`. Merge-Logik, `seq` und Cursor bleiben unverändert.
+  - Der Server prüft generisch, ob ein Token für den Namensraum freigegeben ist (bei `POST /v1/changes` und `GET /v1/changes`). Das ist keine App-Logik.
+  - Teilen zwischen Konten ist nicht vorgesehen. Eine spätere Freigabe weiterer Namensräume für ein Token wäre ohne Änderung des Datenmodells möglich.
+  - **Offen:** Anmeldung. Bestehende bcrypt-Passwörter übernehmen (Empfehlung) oder ohne Passwort (Tailscale-Identität, Kopplungscode). Dazu: Tokens pro Gerät dauerhaft und gehasht speichern statt nur im Arbeitsspeicher.
 - Dart-Version: Die CI von studiplan baut mit Flutter 3.22 (Dart 3.4), eversync verlangt Dart 3.5. Vor der Anbindung muss studiplan auf mindestens Flutter 3.24 gehen.
 - Web-App: Solange sie über `/api/plan/:username` ganze Pläne schreibt, überschreibt sie zusammengeführte Änderungen (siehe **Offen** in Abschnitt 4).
 
