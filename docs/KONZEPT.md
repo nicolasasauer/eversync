@@ -281,7 +281,7 @@ Auslöser: App-Start, eigene Änderung (kurz entprellt), WebSocket-Hinweis, Netz
   - Jedes Konto ist ein eigener Namensraum, z. B. `app = "studiplan/<konto>"`. Merge-Logik, `seq` und Cursor bleiben unverändert.
   - Der Server prüft generisch, ob ein Token für den Namensraum freigegeben ist (bei `POST /v1/changes` und `GET /v1/changes`). Das ist keine App-Logik.
   - Teilen zwischen Konten ist nicht vorgesehen. Eine spätere Freigabe weiterer Namensräume für ein Token wäre ohne Änderung des Datenmodells möglich.
-  - **Offen:** Anmeldung. Bestehende bcrypt-Passwörter übernehmen (Empfehlung) oder ohne Passwort (Tailscale-Identität, Kopplungscode). Dazu: Tokens pro Gerät dauerhaft und gehasht speichern statt nur im Arbeitsspeicher.
+  - Anmeldung (entschieden 02.10.2026): Benutzername und optionales Passwort wie bisher. Der Server hat eine eigene Kontentabelle; die bestehenden bcrypt-Hashes werden beim Umzug unverändert übernommen, niemand muss ein neues Passwort setzen. Nach der Anmeldung bekommt jedes Gerät einen dauerhaften Token, der gehasht gespeichert wird und einzeln widerrufbar ist. Anmelden muss man sich also nur einmal pro Gerät, auch über Server-Neustarts hinweg.
 - Dart-Version: Die CI von studiplan baut mit Flutter 3.22 (Dart 3.4), eversync verlangt Dart 3.5. Vor der Anbindung muss studiplan auf mindestens Flutter 3.24 gehen.
 - Web-App: Solange sie über `/api/plan/:username` ganze Pläne schreibt, überschreibt sie zusammengeführte Änderungen (siehe **Offen** in Abschnitt 4).
 
