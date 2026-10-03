@@ -274,7 +274,33 @@ Auslöser: App-Start, eigene Änderung (kurz entprellt), WebSocket-Hinweis, Netz
 - Für Geräte außerhalb des Tailnets oder fremde Nutzer: Token pro Gerät und App, gehasht gespeichert, widerrufbar.
 - Kein `Access-Control-Allow-Origin: *`. Web-Clients bekommen eine explizite Liste.
 - Eingehende Änderungen werden auf Größe und Form geprüft (wie `isValidStudyPlan` in studiplan), Rate-Limit pro Gerät.
-- **Offen:** Ende-zu-Ende-Verschlüsselung der `fields` (der Server braucht nur Metadaten). Sinnvoll, sobald nicht nur eigene Geräte beteiligt sind.
+- Ende-zu-Ende-Verschlüsselung der `fields`: siehe **Geräte koppeln** unten (zunächst optional).
+
+### Geräte koppeln (entschieden 03.10.2026)
+
+Ziel: Nur gekoppelte Geräte synchronisieren miteinander, im Tailnet und auch im lokalen WLAN ohne Tailscale. Die Kopplung ist die Grundlage für die spätere Verschlüsselung der Daten.
+
+**Identität.** Jedes Gerät erzeugt beim ersten Start ein eigenes Schlüsselpaar (samt selbst signiertem Zertifikat). Der private Schlüssel verlässt das Gerät nie und liegt im sicheren Speicher des Betriebssystems, soweit vorhanden. Der Fingerabdruck des öffentlichen Schlüssels ist die Geräteidentität.
+
+**Einmal-Schlüssel.** Für jede Kopplung erzeugt ein bereits gekoppeltes Gerät einen frischen Einmal-Schlüssel: gültig für genau eine Kopplung und wenige Minuten, danach verbraucht. Er wird angezeigt
+- als QR-Code mit Adresse(n) des Geräts, Fingerabdruck seines Schlüssels und dem Einmal-Geheimnis, oder
+- als Code zum Abtippen für Geräte ohne Kamera (Format siehe **Offen** unten).
+
+Der Einmal-Schlüssel dient nur der Kopplung. Die dauerhaften Geräteschlüssel werden nicht nach jeder Nutzung gewechselt: Ein Gerät, das einen Wechsel verpasst (offline), wäre sonst ausgesperrt. Frische Sitzungsschlüssel pro Verbindung liefert TLS ohnehin.
+
+**Ablauf.** Das neue Gerät verbindet sich, prüft den Fingerabdruck der Gegenstelle und beweist die Kenntnis des Einmal-Geheimnisses. Danach kennen beide Geräte gegenseitig ihre öffentlichen Schlüssel.
+
+**Beide Richtungen, alle Geräte.** Nach der Kopplung ist der Sync in beiden Richtungen eingerichtet, ohne zweiten Schritt auf dem anderen Gerät. Die Liste der gekoppelten Geräte wird selbst über eversync synchronisiert (reservierte Sammlung `_eversync`). Wer ein neues Gerät mit irgendeinem bereits gekoppelten Gerät koppelt, ist damit nach dem nächsten Sync mit allen gekoppelt. Ein Gerät zu entfernen wirkt genauso überall.
+
+**Verbindung.** Immer TLS mit beidseitig geprüften Zertifikaten (die Fingerabdrücke aus der Kopplung, keine Zertifizierungsstelle), auch im Tailnet. So gibt es nur einen Weg, und das lokale WLAN ohne Tailscale ist gleich abgesichert.
+
+**Ende-zu-Ende-Verschlüsselung (später, zunächst optional).** Pro Namensraum ein Datenschlüssel, der nach der Kopplung über die gesicherte Verbindung weitergegeben wird, nie im QR-Code. Verschlüsselt werden die `fields`; die Metadaten bleiben lesbar und werden mitgeschützt. Zunächst abschaltbar und erst Standard, wenn sie nachweislich stabil läuft. Was ein Gerät nicht entschlüsseln kann, wird wie alles Unbekannte aufbewahrt und weitergereicht.
+
+**Grenzen.** Ein entferntes Gerät behält, was es schon hatte. Jedes gekoppelte Gerät darf weitere Geräte koppeln (für eigene Geräte gewollt).
+
+**Code zum Abtippen (entschieden 03.10.2026):** 16 Zeichen in Vierergruppen (z. B. `K7Q2-9MXA-3HDP-R8TV`, Crockford-Base32 ohne Verwechsler). Er enthält einen Teil des Fingerabdrucks der Gegenstelle und das Einmal-Geheimnis und ist damit so sicher wie der QR-Code: Wer sich dazwischenschalten will, müsste in wenigen Minuten einen Schlüssel mit passendem Fingerabdruck erzeugen.
+
+**Gegenstelle finden:** Im lokalen WLAN machen sich gekoppelte und koppelbereite Geräte per mDNS/Bonjour bekannt; das neue Gerät findet die Gegenstelle damit auch beim abgetippten Code automatisch. Im Tailnet zusätzlich über den Tailscale-Gerätenamen. Gefundene Adressen werden zu den gekoppelten Geräten gespeichert und bei Änderung aktualisiert.
 
 ---
 
