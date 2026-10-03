@@ -9,6 +9,10 @@ publish_to: none
 environment:
   sdk: ^3.5.0
 
+dependencies:
+  # Nur für package:eversync/http.dart; der Kern nutzt es nicht.
+  http: ^1.2.0
+
 dev_dependencies:
   lints: '>=4.0.0 <7.0.0'
   test: ^1.25.0

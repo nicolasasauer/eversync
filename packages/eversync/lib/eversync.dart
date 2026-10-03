@@ -1,16 +1,43 @@
 /// eversync: offline-first Sync-Engine für Dart- und Flutter-Apps.
 ///
-/// Meilenstein 1 enthält den Kern ohne Netzwerk: Datenmodell, Hybrid Logical
-/// Clock, Last-Write-Wins pro Feld, Grabsteine, `appendOnly`-Sammlungen und
-/// einen In-Memory-Speicher.
+/// Kern ohne Netzwerkzwang: Datenmodell, Hybrid Logical Clock,
+/// Last-Write-Wins pro Feld, Grabsteine, `appendOnly`-Sammlungen,
+/// Quarantäne zukunftsdatierter Änderungen, In-Memory-Speicher, Protokoll,
+/// Relay-Logik ohne Socket, Geräte als Gegenstelle (Mesh), In-Memory-Transport
+/// und Sync-Client.
+///
+/// Der HTTP-Transport liegt in `package:eversync/http.dart`.
 library;
 
-export 'src/change.dart' show Change, Ops, Stamp;
+export 'src/api.dart' show ApiRequest, ApiResponse, SyncApi;
+export 'src/change.dart' show Change, Ops, ServerStamp, Stamp;
 export 'src/hlc.dart' show Hlc, HlcClock, maxHlcCounter;
 export 'src/ids.dart' show IdGenerator;
 export 'src/json.dart' show canonicalJson;
 export 'src/merge.dart' show EntityState, FieldValue, affectsState, mergeChange;
-export 'src/replica.dart' show Replica, ReceiveResult;
+export 'src/peer.dart' show ReplicaPeer;
+export 'src/protocol.dart'
+    show
+        Hello,
+        PeerRole,
+        ProtocolException,
+        PullResult,
+        PushResult,
+        Rejection,
+        SyncBackend,
+        maxBatchSize,
+        protocolVersion;
+export 'src/relay.dart' show Relay, RelayStorage;
+export 'src/replica.dart'
+    show
+        QuarantineDecision,
+        QuarantineEntry,
+        ReceiveResult,
+        Replica,
+        internalCollection;
 export 'src/schema.dart'
     show Collection, CollectionKind, Field, FieldRule, SyncSchema;
 export 'src/store.dart' show MemoryStore, StoreTransaction, SyncStore;
+export 'src/sync_client.dart'
+    show Backoff, SyncClient, SyncReport, SyncState, SyncStatus, pullAll;
+export 'src/transport.dart' show InMemoryTransport, SyncTransport;

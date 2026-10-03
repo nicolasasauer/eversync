@@ -13,7 +13,10 @@ final class SyncSchema {
     if (app.isEmpty) throw ArgumentError.value(app, 'app');
     if (version < 1) throw ArgumentError.value(version, 'version');
     for (final name in collections.keys) {
-      if (name.isEmpty) throw ArgumentError.value(name, 'collections');
+      if (name.isEmpty || name.startsWith('_')) {
+        // Namen mit `_` sind für eversync reserviert (z. B. `_eversync`).
+        throw ArgumentError.value(name, 'collections', 'leer oder reserviert');
+      }
     }
   }
 

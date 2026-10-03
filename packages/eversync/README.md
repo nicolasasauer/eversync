@@ -1,45 +1,47 @@
 # eversync (Dart-Paket)
 
-Kern der Sync-Engine, reines Dart ohne Flutter und ohne Netzwerk.
+Kern der Sync-Engine, reines Dart ohne Flutter. Der Kern braucht kein
+Netzwerk; der HTTP-Transport liegt getrennt in `package:eversync/http.dart`.
 
-- `Hlc`, `HlcClock`: Hybrid Logical Clock, monoton auch bei falsch gehenden Uhren
-- `Change`: unveränderliche Änderung, unbekannte Schlüssel bleiben erhalten
+**Datenmodell und Zusammenführung**
+- `Hlc`, `HlcClock`: Hybrid Logical Clock, monoton auch bei falsch gehenden Uhren, begrenzt auf `jetzt + maxDrift` beim Empfang, Versatzkorrektur
+- `Change`: unveränderliche Änderung, unbekannte Schlüssel bleiben erhalten, Serverstempel (`receivedAt`, `maxDrift`)
 - `SyncSchema`, `Collection`, `Field.lww()`, `Collection.appendOnly()`
 - `mergeChange`: Feld-LWW, Grabsteine, Anhänge (kommutativ, assoziativ, idempotent)
-- `Replica`: lokale Kopie einer App mit Protokoll, Outbox und materialisiertem Zustand
+- `Replica`: lokale Kopie einer App mit Protokoll, Outbox, materialisiertem Zustand und Quarantäne (`quarantine()`, `confirm()`, `discard()`, `flagged()`)
 - `SyncStore`, `MemoryStore`: Speicher-Schnittstelle mit Transaktionen, In-Memory-Implementierung
+
+**Protokoll**
+- `Relay`: Server-Logik ohne Socket (speichert, vergibt `seq`, stempelt), kennt keine App-Logik
+- `ReplicaPeer`: ein Gerät als Gegenstelle (Mesh), dieselbe API wie das Relay
+- `SyncApi`: Routing `GET /v1/hello`, `POST /v1/changes`, `GET /v1/changes` ohne Socket, auf einem `SyncBackend` (Relay oder Gerät)
+- `SyncTransport`: `InMemoryTransport` (ohne Netzwerk) und `HttpTransport` (`package:eversync/http.dart`)
+- `SyncClient`: Runde aus hello (Rolle, Uhrversatz, Kennung der Gegenstelle), Push, Pull ab Cursor; ein Client pro Gegenstelle; `SyncStatus` für die Oberfläche; `Backoff`
 
 ```dart
 // Vollständig in example/main.dart
-final schema = SyncSchema(app: 'focus-flow', version: 3, collections: {
-  'sessions': Collection(fields: {
-    'subject': const Field.lww(),
-    'note': const Field.lww(),
-  }),
-});
-
+final relay = Relay();
 final phone = await Replica.open(
     schema: schema, deviceId: 'phone', store: MemoryStore());
-final laptop = await Replica.open(
-    schema: schema, deviceId: 'laptop', store: MemoryStore());
+final sync = SyncClient(
+    replica: phone, transport: InMemoryTransport.relay(relay));
 
 await phone.set('sessions', 's1', {'subject': 'Mathe'});
-await laptop.set('sessions', 's1', {'note': 'Kapitel 3'});
-
-// Ohne Netzwerk: Änderungen austauschen (Transport folgt in Meilenstein 2).
-await laptop.receive(await phone.changes());
-await phone.receive(await laptop.changes());
-
-(await phone.get('sessions', 's1'))!.values; // {subject: Mathe, note: Kapitel 3}
+await sync.sync();
+print(sync.status); // SyncStatus(synced, pending: 0, ...)
 ```
 
 ## Tests
 
 ```sh
 dart test
-EVERSYNC_PROPERTY_RUNS=5000 dart test test/convergence_property_test.dart
-EVERSYNC_PROPERTY_SEED=123 dart test test/convergence_property_test.dart
+EVERSYNC_PROPERTY_RUNS=5000 dart test test/convergence_property_test.dart test/sync_property_test.dart
+EVERSYNC_PROPERTY_SEED=123 dart test test/sync_property_test.dart
 ```
 
 - `test/conformance_test.dart`: Szenarien nach focus-flow (zwei/drei Geräte, offline, Löschen, Reihenfolge, identische Zeitstempel) plus Uhren, Unbekanntes und `appendOnly`
 - `test/convergence_property_test.dart`: zufällige Änderungen auf n Geräten, unordentliche Zustellung mit Duplikaten, Vergleich mit einem unabhängigen Referenzmodell
+- `test/sync_test.dart`: Push/Pull mit Cursor, Uhrversatz, Quarantäne, Fehlerinjektion (verlorene Anfragen und Antworten, volle Platte, Server-Neustart, Datenverlust am Server)
+- `test/sync_property_test.dart`: zufällige Sync-Runden mit Relay und Mesh, mit Fehlern, verstellten Uhren und Quarantäne-Entscheidungen gegen ein Referenzmodell
+- `test/peer_test.dart`: Geräte als Gegenstelle, Weiterreichen, gemischt mit dem Relay, Fehlerinjektion im Mesh
+- `test/http_test.dart`: dasselbe Protokoll über echtes HTTP (Loopback)

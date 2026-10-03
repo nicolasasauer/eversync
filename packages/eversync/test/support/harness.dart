@@ -68,8 +68,9 @@ final class Device {
       (await replica.get(collection, entity))?.values;
 }
 
-/// Überträgt alle Änderungen von [from] nach [to] (vollständiger Abgleich,
-/// ohne Cursor; der kommt mit Meilenstein 2).
+/// Überträgt alle Änderungen von [from] nach [to] (vollständiger Abgleich
+/// direkt zwischen zwei Kopien, ohne Server; Sync mit Cursor über das Relay
+/// siehe sync_harness.dart).
 Future<ReceiveResult> push(Device from, Device to) async =>
     to.replica.receive(await from.replica.changes());
 

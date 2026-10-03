@@ -8,17 +8,29 @@ Future<void> main() async {
     }),
   });
 
-  final phone = await Replica.open(
-      schema: schema, deviceId: 'phone', store: MemoryStore());
-  final laptop = await Replica.open(
-      schema: schema, deviceId: 'laptop', store: MemoryStore());
+  // Relay ohne Netzwerk. Über HTTP: HttpTransport aus
+  // package:eversync/http.dart statt InMemoryTransport.
+  final relay = Relay();
+
+  Future<(Replica, SyncClient)> device(String id) async {
+    final replica =
+        await Replica.open(schema: schema, deviceId: id, store: MemoryStore());
+    return (
+      replica,
+      SyncClient(replica: replica, transport: InMemoryTransport.relay(relay)),
+    );
+  }
+
+  final (phone, phoneSync) = await device('phone');
+  final (laptop, laptopSync) = await device('laptop');
 
   await phone.set('sessions', 's1', {'subject': 'Mathe'});
   await laptop.set('sessions', 's1', {'note': 'Kapitel 3'});
 
-  // Ohne Netzwerk: Änderungen austauschen (Transport folgt in Meilenstein 2).
-  await laptop.receive(await phone.changes());
-  await phone.receive(await laptop.changes());
+  await phoneSync.sync();
+  await laptopSync.sync();
+  await phoneSync.sync();
 
   print((await phone.get('sessions', 's1'))!.values);
+  print(phoneSync.status);
 }

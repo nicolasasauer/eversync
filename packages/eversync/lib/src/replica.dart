@@ -8,19 +8,25 @@ import 'merge.dart';
 import 'schema.dart';
 import 'store.dart';
 
+/// Reservierte Sammlung für Änderungen, die eversync selbst erzeugt (z. B.
+/// Entscheidungen über die Quarantäne). Liegt im Namensraum der App.
+const String internalCollection = '_eversync';
+
 /// Ergebnis von [Replica.receive].
 final class ReceiveResult {
   const ReceiveResult({
     required this.accepted,
     required this.duplicate,
     required this.conflicting,
-    required this.futureDated,
+    required this.quarantined,
+    required this.flagged,
   });
 
   /// Neu gespeicherte Änderungen.
   final List<String> accepted;
 
-  /// Bereits vorhandene, inhaltsgleiche Änderungen (erneute Zustellung).
+  /// Bereits vorhandene, inhaltsgleiche Änderungen (erneute Zustellung, auch
+  /// die vom Server gestempelte Kopie einer eigenen Änderung).
   final List<String> duplicate;
 
   /// IDs, zu denen schon eine Änderung mit **anderem** Inhalt existiert. Die
@@ -28,10 +34,30 @@ final class ReceiveResult {
   /// einen Fehler bei einem Gerät hin und wird gemeldet, nicht verschwiegen.
   final List<String> conflicting;
 
-  /// Angenommene Änderungen, deren HLC weit in der Zukunft liegt. Sie sind
-  /// gespeichert und zusammengeführt, aber markiert (siehe
-  /// [Replica.flagged]), und die eigene Uhr springt nicht mit.
-  final List<String> futureDated;
+  /// LWW-Änderungen, die durch diesen Empfang in Quarantäne gekommen sind
+  /// (neu empfangen oder eigene, deren Serverstempel jetzt vorliegt).
+  final List<String> quarantined;
+
+  /// Zukunftsdatierte `appendOnly`-Einträge: angewandt, aber markiert.
+  final List<String> flagged;
+}
+
+/// Entscheidung über eine Änderung in Quarantäne.
+enum QuarantineDecision { confirmed, discarded }
+
+/// Eine Änderung in Quarantäne und die jüngste Entscheidung darüber.
+final class QuarantineEntry {
+  const QuarantineEntry(this.change, this.decision, this.replacement);
+
+  final Change change;
+
+  /// `null`, solange niemand entschieden hat.
+  final QuarantineDecision? decision;
+
+  /// Bei [QuarantineDecision.confirmed]: ID der neu erzeugten Änderung.
+  final String? replacement;
+
+  bool get isOpen => decision == null;
 }
 
 /// Die lokale Kopie der Daten einer App auf einem Gerät.
@@ -41,46 +67,42 @@ final class ReceiveResult {
 /// der Menge dieser Änderungen und des Schemas. Deshalb erreichen alle Geräte
 /// denselben Zustand, sobald sie dieselben Änderungen kennen, egal in welcher
 /// Reihenfolge und wie oft sie ankamen.
+///
+/// Zukunftsdatierte LWW-Änderungen (siehe [Change.isFutureDated]) werden
+/// gespeichert und weitergereicht, aber nicht materialisiert, bis jemand sie
+/// mit [confirm] durch eine neue Änderung ersetzt.
 final class Replica {
-  Replica._(
-    this.schema,
-    this.deviceId,
-    this._store,
-    this._clock,
-    this._ids,
-    this.maxClockDrift,
-  );
+  Replica._(this.schema, this.deviceId, this._store, this._clock, this._ids);
 
   /// Öffnet die Kopie auf [store]. Die Uhr setzt beim gespeicherten Stand
   /// fort, damit Zeitstempel auch nach einem Neustart monoton bleiben.
+  ///
+  /// [maxClockDrift] begrenzt, wie weit empfangene Zeitstempel die eigene Uhr
+  /// vor die (korrigierte) Wanduhr ziehen dürfen.
   static Future<Replica> open({
     required SyncSchema schema,
     required String deviceId,
     required SyncStore store,
     int Function()? wallClock,
     Random? random,
-    Duration maxClockDrift = const Duration(days: 1),
+    Duration maxClockDrift = const Duration(minutes: 5),
   }) async {
     if (deviceId.isEmpty) throw ArgumentError.value(deviceId, 'deviceId');
     final saved = await store.transaction((tx) => tx.clock());
-    final clock = HlcClock(deviceId, wallClock: wallClock);
-    if (saved != null) clock.observe(saved);
+    final clock =
+        HlcClock(deviceId, wallClock: wallClock, maxDrift: maxClockDrift);
+    if (saved != null) clock.restore(saved);
     return Replica._(
       schema,
       deviceId,
       store,
       clock,
       IdGenerator(random: random, wallClock: wallClock),
-      maxClockDrift,
     );
   }
 
   final SyncSchema schema;
   final String deviceId;
-
-  /// Empfangene Änderungen mit einer HLC, die mehr als diese Spanne vor der
-  /// eigenen Wanduhr liegt, werden markiert.
-  final Duration maxClockDrift;
 
   final SyncStore _store;
   final HlcClock _clock;
@@ -88,6 +110,33 @@ final class Replica {
 
   /// Aktueller Stand der Uhr dieses Geräts.
   Hlc get clock => _clock.last;
+
+  /// Wie weit empfangene Zeitstempel die Uhr höchstens vor die
+  /// (korrigierte) Wanduhr ziehen dürfen.
+  Duration get maxClockDrift =>
+      Duration(milliseconds: _clock.maxDriftMillis ?? 0);
+
+  /// Aktuell angewandte Korrektur der Wanduhr in Millisekunden.
+  int get clockOffset => _clock.offsetMillis;
+
+  /// Aktuelle (korrigierte) Zeit dieses Geräts.
+  int nowMillis() => _clock.nowMillis();
+
+  /// Übernimmt einen gemessenen Versatz zur Serverzeit. Liegt die eigene Uhr
+  /// danach weiter als [maxDrift] vor der korrigierten Zeit, wird sie
+  /// zurückgesetzt (siehe [HlcClock.resetIfAhead]). Gibt zurück, ob das
+  /// geschah.
+  Future<bool> adjustClock({
+    required int offsetMillis,
+    required Duration maxDrift,
+  }) {
+    return _store.transaction((tx) async {
+      _clock.offsetMillis = offsetMillis;
+      final reset = _clock.resetIfAhead(maxDrift);
+      if (reset) await tx.saveClock(_clock.last);
+      return reset;
+    });
+  }
 
   // ---------------------------------------------------------------------
   // Lokale Änderungen
@@ -111,13 +160,13 @@ final class Replica {
             name, 'fields', 'nicht im Schema von "$collection"');
       }
     }
-    return _write(collection, entity, Ops.set, fields);
+    return _writeOne(collection, entity, Ops.set, fields);
   }
 
   /// Löscht einen Datensatz (Grabstein).
   Future<Change> delete(String collection, String entity) {
     _requireCollection(collection, CollectionKind.records);
-    return _write(collection, entity, Ops.delete, const {});
+    return _writeOne(collection, entity, Ops.delete, const {});
   }
 
   /// Hängt einen Eintrag an eine `appendOnly`-Sammlung an. Ohne [entity]
@@ -128,38 +177,45 @@ final class Replica {
     String? entity,
   }) {
     _requireCollection(collection, CollectionKind.appendOnly);
-    return _write(collection, entity ?? _ids.next(), Ops.append, fields);
+    return _writeOne(collection, entity ?? _ids.next(), Ops.append, fields);
   }
 
-  Future<Change> _write(
+  Future<Change> _writeOne(
     String collection,
     String entity,
     String op,
     Map<String, Object?> fields,
-  ) {
-    return _store.transaction((tx) async {
-      final change = Change(
-        id: _ids.next(),
-        app: schema.app,
-        collection: collection,
-        entity: entity,
-        op: op,
-        fields: fields,
-        hlc: _clock.now(),
-        device: deviceId,
-        schema: schema.version,
-      );
-      if (await tx.change(change.id) != null) {
-        // Bei 80 Bit Zufall praktisch ausgeschlossen, aber nie still
-        // überschreiben.
-        throw StateError('ID-Kollision: ${change.id}');
-      }
-      await tx.insertChange(change);
-      await tx.addToOutbox(change.id);
-      await _materialize(tx, change);
-      await tx.saveClock(_clock.last);
-      return change;
-    });
+  ) =>
+      _store.transaction((tx) => _write(tx, collection, entity, op, fields));
+
+  Future<Change> _write(
+    StoreTransaction tx,
+    String collection,
+    String entity,
+    String op,
+    Map<String, Object?> fields,
+  ) async {
+    final change = Change(
+      id: _ids.next(),
+      app: schema.app,
+      collection: collection,
+      entity: entity,
+      op: op,
+      fields: fields,
+      hlc: _clock.now(),
+      device: deviceId,
+      schema: schema.version,
+    );
+    if (await tx.change(change.id) != null) {
+      // Bei 80 Bit Zufall praktisch ausgeschlossen, aber nie still
+      // überschreiben.
+      throw StateError('ID-Kollision: ${change.id}');
+    }
+    await tx.insertChange(change);
+    await tx.addToOutbox(change.id);
+    await _materialize(tx, change);
+    await tx.saveClock(_clock.last);
+    return change;
   }
 
   // ---------------------------------------------------------------------
@@ -169,49 +225,154 @@ final class Replica {
   /// Übernimmt empfangene Änderungen in einer Transaktion.
   ///
   /// Idempotent: Bereits bekannte Änderungen werden erkannt und ignoriert.
+  /// Bringt eine bekannte Änderung erstmals einen Serverstempel mit, wird er
+  /// ergänzt (und die Änderung ggf. nachträglich in Quarantäne genommen).
   /// Änderungen anderer Apps, unbekannter Sammlungen oder mit unbekannten
   /// Operationen werden gespeichert und weitergereicht, beeinflussen den
   /// Zustand aber nicht.
-  Future<ReceiveResult> receive(Iterable<Change> changes) {
+  ///
+  /// [meta] wird in derselben Transaktion geschrieben, z. B. der Cursor der
+  /// Gegenstelle. So geht beim Abbruch nie ein Cursor weiter als die Daten.
+  Future<ReceiveResult> receive(
+    Iterable<Change> changes, {
+    Map<String, String?> meta = const {},
+  }) {
     final batch = List.of(changes);
     return _store.transaction((tx) async {
       final accepted = <String>[];
       final duplicate = <String>[];
       final conflicting = <String>[];
-      final futureDated = <String>[];
-      final limit = _clock.wallMillis() + maxClockDrift.inMilliseconds;
+      final quarantined = <String>[];
+      final flagged = <String>[];
       for (final change in batch) {
         final existing = await tx.change(change.id);
         if (existing != null) {
-          (existing.sameContentAs(change) ? duplicate : conflicting)
-              .add(change.id);
+          if (!existing.sameContentAs(change)) {
+            conflicting.add(change.id);
+            continue;
+          }
+          duplicate.add(change.id);
+          final stamp = change.server;
+          if (existing.server == null && stamp != null) {
+            final stamped = existing.withServerStamp(stamp);
+            await tx.replaceChange(stamped);
+            // Hat einen Server erreicht, muss nicht mehr hin.
+            await tx.removeFromOutbox(stamped.id);
+            if (_isQuarantined(stamped)) {
+              quarantined.add(change.id);
+              await _rematerialize(tx, stamped.collection, stamped.entity);
+            } else if (_isFlagged(stamped)) {
+              flagged.add(change.id);
+            }
+          }
           continue;
         }
-        if (change.hlc.millis > limit) {
-          futureDated.add(change.id);
-          await tx.flag(change.id);
-        } else {
-          _clock.observe(change.hlc);
-        }
+        // Zukunftsdatierte Änderungen (Serverstempel) ziehen die Uhr gar
+        // nicht nach. Sonst lägen die eigenen Änderungen danach an der
+        // Quarantäne-Grenze und könnten selbst hineinrutschen.
+        if (!change.isFutureDated) _clock.observe(change.hlc);
         await tx.insertChange(change);
+        // Direkt von einem Gerät empfangen und noch ohne Serverstempel: an
+        // den Server weiterreichen, sobald einer erreichbar ist.
+        if (change.server == null) await tx.addToOutbox(change.id);
         await _materialize(tx, change);
         accepted.add(change.id);
+        if (_isQuarantined(change)) quarantined.add(change.id);
+        if (_isFlagged(change)) flagged.add(change.id);
+      }
+      for (final e in meta.entries) {
+        await tx.setMeta(e.key, e.value);
       }
       await tx.saveClock(_clock.last);
       return ReceiveResult(
         accepted: accepted,
         duplicate: duplicate,
         conflicting: conflicting,
-        futureDated: futureDated,
+        quarantined: quarantined,
+        flagged: flagged,
       );
     });
+  }
+
+  // ---------------------------------------------------------------------
+  // Quarantäne
+  // ---------------------------------------------------------------------
+
+  /// Alle LWW-Änderungen in Quarantäne mit der jüngsten Entscheidung, in
+  /// HLC-Reihenfolge. Das Ergebnis ist eine Funktion des Protokolls und
+  /// damit auf allen Geräten gleich.
+  Future<List<QuarantineEntry>> quarantine() => _store.transaction((tx) async {
+        final all = await tx.changes();
+        final decisions = <String, Change>{};
+        for (final c in all) {
+          if (_isResolve(c)) {
+            final prev = decisions[c.entity];
+            if (prev == null || c.stamp > prev.stamp) decisions[c.entity] = c;
+          }
+        }
+        return [
+          for (final c in all)
+            if (_isQuarantined(c)) _entry(c, decisions[c.id]),
+        ]..sort((x, y) => x.change.stamp.compareTo(y.change.stamp));
+      });
+
+  /// Zukunftsdatierte `appendOnly`-Einträge (angewandt, aber markiert), in
+  /// HLC-Reihenfolge.
+  Future<List<Change>> flagged() => _store.transaction((tx) async => [
+        for (final c in await tx.changes())
+          if (_isFlagged(c)) c,
+      ]..sort((x, y) => x.stamp.compareTo(y.stamp)));
+
+  /// Bestätigt eine Änderung in Quarantäne: Erzeugt eine neue Änderung mit
+  /// gleichem Inhalt und aktueller HLC und verteilt die Entscheidung. Das
+  /// Original bleibt in Quarantäne. Gibt die neue Änderung zurück.
+  Future<Change> confirm(String changeId) => _store.transaction((tx) async {
+        final original = await _requireQuarantined(tx, changeId);
+        final replacement = await _write(tx, original.collection,
+            original.entity, original.op, original.fields);
+        await _write(tx, internalCollection, changeId, Ops.resolve, {
+          'decision': QuarantineDecision.confirmed.name,
+          'replacement': replacement.id,
+        });
+        return replacement;
+      });
+
+  /// Verwirft eine Änderung in Quarantäne. Sie bleibt dauerhaft in
+  /// Quarantäne, die Entscheidung wird verteilt.
+  Future<void> discard(String changeId) => _store.transaction((tx) async {
+        await _requireQuarantined(tx, changeId);
+        await _write(tx, internalCollection, changeId, Ops.resolve, {
+          'decision': QuarantineDecision.discarded.name,
+        });
+      });
+
+  Future<Change> _requireQuarantined(StoreTransaction tx, String id) async {
+    final change = await tx.change(id);
+    if (change == null || !_isQuarantined(change)) {
+      throw ArgumentError.value(id, 'changeId', 'nicht in Quarantäne');
+    }
+    return change;
+  }
+
+  QuarantineEntry _entry(Change change, Change? resolve) {
+    final decision = switch (resolve?.fields['decision']) {
+      'confirmed' => QuarantineDecision.confirmed,
+      'discarded' => QuarantineDecision.discarded,
+      _ => null,
+    };
+    final replacement = resolve?.fields['replacement'];
+    return QuarantineEntry(
+        change, decision, replacement is String ? replacement : null);
   }
 
   // ---------------------------------------------------------------------
   // Outbox
   // ---------------------------------------------------------------------
 
-  /// Eigene Änderungen, die noch nicht bestätigt sind, in Erzeugungsreihenfolge.
+  /// Änderungen, die noch keinen Server erreicht haben, in
+  /// Speicherreihenfolge: eigene und direkt von anderen Geräten empfangene.
+  /// Ein Server bestätigt sie beim Push; eine gestempelte Kopie, die auf
+  /// anderem Weg ankommt, erledigt sie ebenfalls.
   Future<List<Change>> pending() => _store.transaction((tx) async => [
         for (final id in await tx.outbox()) (await tx.change(id))!,
       ]);
@@ -235,8 +396,33 @@ final class Replica {
   /// Operationen.
   Future<List<Change>> changes() => _store.transaction((tx) => tx.changes());
 
-  /// IDs markierter Änderungen (siehe [ReceiveResult.futureDated]).
-  Future<List<String>> flagged() => _store.transaction((tx) => tx.flagged());
+  /// Anzahl der Änderungen im Protokoll (siehe [changesAfter]).
+  Future<int> changeCount() => _store.transaction((tx) => tx.changeCount());
+
+  /// Höchstens [limit] Änderungen ab Protokollposition `position + 1`.
+  /// Positionen sind stabil und dienen Gegenstellen als Cursor.
+  Future<List<Change>> changesAfter(int position, int limit) =>
+      _store.transaction((tx) => tx.changesAfter(position, limit));
+
+  /// Kennung dieses Speichers als Gegenstelle. Wird beim ersten Aufruf
+  /// erzeugt und gespeichert; ein gelöschter Speicher bekommt eine neue, und
+  /// die anderen Geräte befüllen ihn neu.
+  Future<String> storeId() => _store.transaction((tx) async {
+        final existing = await tx.meta(_storeIdKey);
+        if (existing != null) return existing;
+        final id = _ids.next();
+        await tx.setMeta(_storeIdKey, id);
+        return id;
+      });
+
+  static const String _storeIdKey = 'self:storeId';
+
+  /// Liest einen Metadaten-Eintrag (siehe [receive]).
+  Future<String?> meta(String key) => _store.transaction((tx) => tx.meta(key));
+
+  /// Schreibt einen Metadaten-Eintrag.
+  Future<void> setMeta(String key, String? value) =>
+      _store.transaction((tx) => tx.setMeta(key, value));
 
   /// Der Datensatz, falls er existiert (nicht gelöscht).
   Future<EntityState?> get(String collection, String entity) {
@@ -293,13 +479,46 @@ final class Replica {
 
   // ---------------------------------------------------------------------
 
+  CollectionKind? _kindOf(Change change) => change.app == schema.app
+      ? schema.collections[change.collection]?.kind
+      : null;
+
+  /// LWW-Änderung, die zukunftsdatiert ist und deshalb nicht materialisiert
+  /// wird.
+  bool _isQuarantined(Change change) =>
+      change.isFutureDated &&
+      _kindOf(change) == CollectionKind.records &&
+      affectsState(CollectionKind.records, change);
+
+  bool _isFlagged(Change change) =>
+      change.isFutureDated &&
+      _kindOf(change) == CollectionKind.appendOnly &&
+      affectsState(CollectionKind.appendOnly, change);
+
+  bool _isResolve(Change change) =>
+      change.app == schema.app &&
+      change.collection == internalCollection &&
+      change.op == Ops.resolve;
+
   Future<void> _materialize(StoreTransaction tx, Change change) async {
-    if (change.app != schema.app) return;
-    final def = schema.collections[change.collection];
-    if (def == null || !affectsState(def.kind, change)) return;
+    final kind = _kindOf(change);
+    if (kind == null || !affectsState(kind, change)) return;
+    if (_isQuarantined(change)) return;
     final current = await tx.entity(change.collection, change.entity);
-    final next = mergeChange(current, def.kind, change);
+    final next = mergeChange(current, kind, change);
     if (!identical(next, current)) await tx.putEntity(next);
+  }
+
+  /// Berechnet einen Datensatz aus allen seinen Änderungen neu.
+  Future<void> _rematerialize(
+    StoreTransaction tx,
+    String collection,
+    String entity,
+  ) async {
+    await tx.removeEntity(collection, entity);
+    for (final change in await tx.changesFor(collection, entity)) {
+      await _materialize(tx, change);
+    }
   }
 
   Collection _requireCollection(String name, CollectionKind kind) {

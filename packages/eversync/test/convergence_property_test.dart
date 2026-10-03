@@ -235,16 +235,12 @@ void main() {
       expect(canonicalJson(log), canonicalJson(_referenceLog(changes)),
           reason: reason);
 
-      // Keine Änderung geht verloren: Jede eigene Änderung jedes Geräts ist
-      // überall bekannt und bis zur Bestätigung in der eigenen Outbox.
+      // Keine Änderung geht verloren: Ohne Server hat keine Änderung einen
+      // Stempel, also liegt jede bei jedem Gerät in der Outbox, bis ein
+      // Server sie bestätigt.
       final ids = {for (final c in changes) c.id};
       for (final d in devices) {
-        for (final p in await d.replica.pending()) {
-          expect(p.device, d.id, reason: reason);
-          expect(ids, contains(p.id), reason: reason);
-        }
-        final own = changes.where((c) => c.device == d.id).map((c) => c.id);
-        expect({for (final p in await d.replica.pending()) p.id}, own.toSet(),
+        expect({for (final p in await d.replica.pending()) p.id}, ids,
             reason: reason);
       }
 

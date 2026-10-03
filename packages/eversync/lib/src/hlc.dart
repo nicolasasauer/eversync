@@ -43,27 +43,18 @@ final class Hlc implements Comparable<Hlc> {
         text[_timeLength + 5] != '-') {
       throw FormatException('Ungültige HLC', text);
     }
-    final time = text.substring(0, _timeLength);
-    if (!_timePattern.hasMatch(time)) {
-      throw FormatException('Ungültiger Zeitanteil der HLC', text);
-    }
-    final DateTime parsed;
+    final int millis;
     try {
-      parsed = DateTime.parse(time);
+      millis = parseUtcMillis(text.substring(0, _timeLength));
     } on FormatException {
       throw FormatException('Ungültiger Zeitanteil der HLC', text);
-    }
-    // DateTime.parse akzeptiert z. B. den 30. Februar und rechnet um. Die
-    // Rückumwandlung muss exakt denselben Text ergeben.
-    if (_formatTime(parsed.millisecondsSinceEpoch) != time) {
-      throw FormatException('Ungültiges Datum in der HLC', text);
     }
     final counterText = text.substring(_timeLength + 1, _timeLength + 5);
     if (!_hexPattern.hasMatch(counterText)) {
       throw FormatException('Ungültiger Zähler der HLC', text);
     }
     return Hlc(
-      parsed.millisecondsSinceEpoch,
+      millis,
       int.parse(counterText, radix: 16),
       text.substring(_timeLength + 6),
     );
@@ -81,8 +72,6 @@ final class Hlc implements Comparable<Hlc> {
   static const int _timeLength = 24;
   // 9999-12-31T23:59:59.999Z
   static const int _maxMillis = 253402300799999;
-  static final RegExp _timePattern =
-      RegExp(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$');
   static final RegExp _hexPattern = RegExp(r'^[0-9a-f]{4}$');
 
   @override
@@ -109,31 +98,67 @@ final class Hlc implements Comparable<Hlc> {
 
   @override
   String toString() =>
-      '${_formatTime(millis)}-${counter.toRadixString(16).padLeft(4, '0')}'
+      '${formatUtcMillis(millis)}-${counter.toRadixString(16).padLeft(4, '0')}'
       '-$node';
+}
 
-  static String _formatTime(int millis) {
-    final t = DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true);
-    String two(int v) => v.toString().padLeft(2, '0');
-    return '${t.year.toString().padLeft(4, '0')}-${two(t.month)}-${two(t.day)}'
-        'T${two(t.hour)}:${two(t.minute)}:${two(t.second)}'
-        '.${t.millisecond.toString().padLeft(3, '0')}Z';
+final RegExp _timePattern =
+    RegExp(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$');
+
+/// Millisekunden seit der Epoche als `yyyy-MM-ddTHH:mm:ss.SSSZ` (UTC).
+String formatUtcMillis(int millis) {
+  final t = DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true);
+  String two(int v) => v.toString().padLeft(2, '0');
+  return '${t.year.toString().padLeft(4, '0')}-${two(t.month)}-${two(t.day)}'
+      'T${two(t.hour)}:${two(t.minute)}:${two(t.second)}'
+      '.${t.millisecond.toString().padLeft(3, '0')}Z';
+}
+
+/// Umkehrung von [formatUtcMillis]. Akzeptiert nur genau diese Form und nur
+/// gültige Daten.
+int parseUtcMillis(String text) {
+  if (!_timePattern.hasMatch(text)) {
+    throw FormatException('Ungültiger Zeitpunkt', text);
   }
+  final millis = DateTime.parse(text).millisecondsSinceEpoch;
+  // DateTime.parse akzeptiert z. B. den 30. Februar und rechnet um.
+  if (formatUtcMillis(millis) != text) {
+    throw FormatException('Ungültiges Datum', text);
+  }
+  return millis;
 }
 
 /// Die Uhr eines Geräts. Erzeugt streng monotone [Hlc]-Zeitstempel.
 ///
 /// Die Wanduhr wird injiziert, damit Tests verstellte, stehende oder
-/// rückwärts laufende Uhren simulieren können.
+/// rückwärts laufende Uhren simulieren können. Mit [offsetMillis] lässt sich
+/// ein gemessener Versatz zur Serverzeit ausgleichen.
 final class HlcClock {
-  HlcClock(this.node, {int Function()? wallClock, Hlc? last})
-      : _wallClock = wallClock ?? _systemMillis,
-        _last = last ?? Hlc.zero(node) {
+  HlcClock(
+    this.node, {
+    int Function()? wallClock,
+    Hlc? last,
+    Duration? maxDrift,
+  })  : _wallClock = wallClock ?? _systemMillis,
+        _last = last != null
+            ? Hlc(last.millis, last.counter, node)
+            : Hlc.zero(node),
+        maxDriftMillis = maxDrift?.inMilliseconds {
     if (node.isEmpty) throw ArgumentError.value(node, 'node');
+    if (maxDriftMillis case final m? when m < 0) {
+      throw ArgumentError.value(maxDrift, 'maxDrift');
+    }
   }
 
   /// Gerätekennung, die in jeden Zeitstempel eingeht.
   final String node;
+
+  /// Wie weit [observe] die Uhr höchstens vor [nowMillis] ziehen darf.
+  /// `null` heißt unbegrenzt.
+  final int? maxDriftMillis;
+
+  /// Korrektur der Wanduhr, z. B. der gemessene Versatz zur Serverzeit.
+  int offsetMillis = 0;
 
   final int Function() _wallClock;
   Hlc _last;
@@ -141,14 +166,15 @@ final class HlcClock {
   /// Der zuletzt erzeugte oder beobachtete Stand dieser Uhr.
   Hlc get last => _last;
 
-  /// Aktuelle Zeit der Wanduhr in Millisekunden.
-  int wallMillis() => _wallClock();
+  /// Aktuelle Zeit der Wanduhr in Millisekunden, einschließlich
+  /// [offsetMillis].
+  int nowMillis() => _wallClock() + offsetMillis;
 
   /// Erzeugt einen neuen Zeitstempel für ein lokales Ereignis.
   ///
   /// Er ist immer größer als alle bisher erzeugten oder empfangenen.
   Hlc now() {
-    final wall = _wallClock();
+    final wall = nowMillis();
     if (wall > _last.millis) {
       _last = Hlc(wall, 0, node);
     } else {
@@ -158,11 +184,41 @@ final class HlcClock {
   }
 
   /// Berücksichtigt einen empfangenen Zeitstempel, ohne ein neues Ereignis zu
-  /// erzeugen. Danach ist jeder Aufruf von [now] größer als [remote].
+  /// erzeugen. Danach ist jeder Aufruf von [now] größer als [remote], sofern
+  /// [remote] nicht weiter als [maxDriftMillis] in der Zukunft liegt.
+  /// Andernfalls rückt die Uhr nur bis `nowMillis() + maxDriftMillis` vor:
+  /// Eine vorgehende Uhr auf einem anderen Gerät darf diese Uhr nicht
+  /// vorziehen.
   void observe(Hlc remote) {
-    if (remote.millis > _last.millis ||
-        (remote.millis == _last.millis && remote.counter > _last.counter)) {
-      _last = Hlc(remote.millis, remote.counter, node);
+    var target = remote;
+    final limit = maxDriftMillis;
+    if (limit != null) {
+      final ceiling = nowMillis() + limit;
+      if (remote.millis > ceiling) target = Hlc(ceiling, 0, node);
+    }
+    _advanceTo(target);
+  }
+
+  /// Übernimmt einen gespeicherten eigenen Stand (z. B. nach einem Neustart)
+  /// ohne Begrenzung.
+  void restore(Hlc saved) => _advanceTo(saved);
+
+  /// Setzt die Uhr auf die aktuelle (korrigierte) Zeit zurück, falls sie
+  /// weiter als [maxDrift] davor liegt. Gibt zurück, ob zurückgesetzt wurde.
+  ///
+  /// Das bricht die Monotonie eigener Zeitstempel und ist nur sicher, wenn
+  /// die davor erzeugten Zukunftsänderungen ohnehin in Quarantäne landen.
+  bool resetIfAhead(Duration maxDrift) {
+    final now = nowMillis();
+    if (_last.millis <= now + maxDrift.inMilliseconds) return false;
+    _last = Hlc(now, 0, node);
+    return true;
+  }
+
+  void _advanceTo(Hlc target) {
+    if (target.millis > _last.millis ||
+        (target.millis == _last.millis && target.counter > _last.counter)) {
+      _last = Hlc(target.millis, target.counter, node);
     }
   }
 

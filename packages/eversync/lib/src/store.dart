@@ -23,8 +23,30 @@ abstract interface class StoreTransaction {
   /// Speichert eine neue Änderung. Die ID darf noch nicht vorhanden sein.
   Future<void> insertChange(Change change);
 
-  /// Alle Änderungen in der Reihenfolge, in der sie gespeichert wurden.
+  /// Ersetzt eine vorhandene Änderung gleicher ID (nur um den Serverstempel
+  /// zu ergänzen). Die bisherige Position bleibt, zusätzlich belegt die
+  /// Änderung eine neue Position am Ende, damit Gegenstellen, deren Cursor
+  /// schon dahinter steht, den Stempel auch bekommen.
+  Future<void> replaceChange(Change change);
+
+  /// Alle Änderungen eines Datensatzes in Speicherreihenfolge.
+  Future<List<Change>> changesFor(String collection, String entity);
+
+  /// Alle Änderungen (je einmal) in der Reihenfolge, in der sie zuerst
+  /// gespeichert wurden, jeweils in der aktuellen Fassung.
   Future<List<Change>> changes();
+
+  /// Anzahl der belegten Positionen im Protokoll (siehe [changesAfter]).
+  Future<int> changeCount();
+
+  /// Die Einträge ab Position `position + 1` (1-basiert), höchstens
+  /// [limit], jeweils in der aktuellen Fassung der Änderung.
+  ///
+  /// Jede neue Änderung und jeder nachgetragene Serverstempel belegt eine
+  /// neue Position; dieselbe Änderung kann also mehrfach vorkommen.
+  /// Positionen sind stabil (das Protokoll wächst nur) und taugen deshalb
+  /// als Cursor für Gegenstellen.
+  Future<List<Change>> changesAfter(int position, int limit);
 
   /// Materialisierter Zustand eines Datensatzes oder `null`.
   Future<EntityState?> entity(String collection, String entity);
@@ -34,23 +56,25 @@ abstract interface class StoreTransaction {
 
   Future<void> putEntity(EntityState state);
 
+  Future<void> removeEntity(String collection, String entity);
+
   /// Verwirft den gesamten materialisierten Zustand (für den Neuaufbau aus
   /// dem Protokoll).
   Future<void> clearEntities();
 
-  /// IDs eigener Änderungen, die noch nicht bestätigt sind, in
-  /// Einfügereihenfolge.
+  /// IDs der Änderungen, die noch keinen Server erreicht haben (eigene und
+  /// direkt von Geräten empfangene), in Einfügereihenfolge.
   Future<List<String>> outbox();
 
   Future<void> addToOutbox(String changeId);
 
   Future<void> removeFromOutbox(String changeId);
 
-  /// IDs empfangener Änderungen, die auffällig sind (z. B. HLC weit in der
-  /// Zukunft) und in der Oberfläche angezeigt werden sollen.
-  Future<List<String>> flagged();
+  /// Kleine Schlüssel-Wert-Daten, z. B. Cursor und Server-ID je
+  /// Gegenstelle.
+  Future<String?> meta(String key);
 
-  Future<void> flag(String changeId);
+  Future<void> setMeta(String key, String? value);
 
   /// Letzter Stand der Geräte-Uhr, damit sie nach einem Neustart monoton
   /// bleibt.
@@ -62,13 +86,18 @@ abstract interface class StoreTransaction {
 /// Speicher im Arbeitsspeicher, für Tests und flüchtige Nutzung.
 ///
 /// Transaktionen arbeiten auf einer Kopie, die erst am Ende übernommen wird.
-/// Mit [failCommits] lässt sich ein Fehler beim Festschreiben simulieren.
+/// Mit [failCommits] und [failChangeCommits] lässt sich ein Fehler beim
+/// Festschreiben simulieren (z. B. volle Platte).
 final class MemoryStore implements SyncStore {
   _Data _data = _Data();
   Future<void> _tail = Future.value();
 
   /// Wenn `true`, schlägt jede Transaktion beim Festschreiben fehl.
   bool failCommits = false;
+
+  /// Wenn `true`, schlagen nur Transaktionen fehl, die Änderungen einfügen
+  /// oder ersetzen. Andere (z. B. reine Metadaten) gelingen.
+  bool failChangeCommits = false;
 
   @override
   Future<T> transaction<T>(
@@ -78,7 +107,7 @@ final class MemoryStore implements SyncStore {
       final tx = _MemoryTransaction(_data.copy());
       try {
         final value = await action(tx);
-        if (failCommits) {
+        if (failCommits || (failChangeCommits && tx._wroteChanges)) {
           throw StateError('Festschreiben fehlgeschlagen (simuliert)');
         }
         _data = tx._data;
@@ -99,16 +128,18 @@ final class _Data {
     this.changeOrder,
     this.changes,
     this.entities,
+    this.byEntity,
     this.outbox,
-    this.flagged,
+    this.meta,
     this.clock,
   );
 
   List<String> changeOrder = [];
   Map<String, Change> changes = {};
   Map<String, Map<String, EntityState>> entities = {};
+  Map<(String, String), List<String>> byEntity = {};
   List<String> outbox = [];
-  List<String> flagged = [];
+  Map<String, String> meta = {};
   Hlc? clock;
 
   // Änderungen und Zustände sind unveränderlich, eine flache Kopie genügt.
@@ -116,8 +147,9 @@ final class _Data {
         List.of(changeOrder),
         Map.of(changes),
         {for (final e in entities.entries) e.key: Map.of(e.value)},
+        {for (final e in byEntity.entries) e.key: List.of(e.value)},
         List.of(outbox),
-        List.of(flagged),
+        Map.of(meta),
         clock,
       );
 }
@@ -127,6 +159,7 @@ final class _MemoryTransaction implements StoreTransaction {
 
   final _Data _data;
   bool _open = true;
+  bool _wroteChanges = false;
 
   _Data get _d {
     if (!_open) throw StateError('Transaktion ist beendet');
@@ -141,13 +174,50 @@ final class _MemoryTransaction implements StoreTransaction {
     if (_d.changes.containsKey(change.id)) {
       throw StateError('Änderung ${change.id} existiert bereits');
     }
+    _wroteChanges = true;
+    _d.changes[change.id] = change;
+    _d.changeOrder.add(change.id);
+    (_d.byEntity[(change.collection, change.entity)] ??= []).add(change.id);
+  }
+
+  @override
+  Future<void> replaceChange(Change change) async {
+    final existing = _d.changes[change.id];
+    if (existing == null ||
+        existing.collection != change.collection ||
+        existing.entity != change.entity) {
+      throw StateError('Änderung ${change.id} fehlt oder passt nicht');
+    }
+    _wroteChanges = true;
     _d.changes[change.id] = change;
     _d.changeOrder.add(change.id);
   }
 
   @override
-  Future<List<Change>> changes() async =>
-      [for (final id in _d.changeOrder) _d.changes[id]!];
+  Future<List<Change>> changesFor(String collection, String entity) async => [
+        for (final id in _d.byEntity[(collection, entity)] ?? const <String>[])
+          _d.changes[id]!,
+      ];
+
+  @override
+  Future<List<Change>> changes() async {
+    final seen = <String>{};
+    return [
+      for (final id in _d.changeOrder)
+        if (seen.add(id)) _d.changes[id]!,
+    ];
+  }
+
+  @override
+  Future<int> changeCount() async => _d.changeOrder.length;
+
+  @override
+  Future<List<Change>> changesAfter(int position, int limit) async {
+    final order = _d.changeOrder;
+    final start = position.clamp(0, order.length);
+    final end = (start + limit).clamp(start, order.length);
+    return [for (final id in order.sublist(start, end)) _d.changes[id]!];
+  }
 
   @override
   Future<EntityState?> entity(String collection, String entity) async =>
@@ -161,6 +231,10 @@ final class _MemoryTransaction implements StoreTransaction {
   Future<void> putEntity(EntityState state) async {
     (_d.entities[state.collection] ??= {})[state.entity] = state;
   }
+
+  @override
+  Future<void> removeEntity(String collection, String entity) async =>
+      _d.entities[collection]?.remove(entity);
 
   @override
   Future<void> clearEntities() async => _d.entities.clear();
@@ -178,11 +252,15 @@ final class _MemoryTransaction implements StoreTransaction {
       _d.outbox.remove(changeId);
 
   @override
-  Future<List<String>> flagged() async => List.of(_d.flagged);
+  Future<String?> meta(String key) async => _d.meta[key];
 
   @override
-  Future<void> flag(String changeId) async {
-    if (!_d.flagged.contains(changeId)) _d.flagged.add(changeId);
+  Future<void> setMeta(String key, String? value) async {
+    if (value == null) {
+      _d.meta.remove(key);
+    } else {
+      _d.meta[key] = value;
+    }
   }
 
   @override

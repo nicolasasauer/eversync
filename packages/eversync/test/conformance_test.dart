@@ -253,24 +253,12 @@ void main() {
     });
   });
 
-  group('Uhren', () {
-    test('vorgehende Uhr gewinnt nicht dauerhaft (HLC statt Wanduhr)',
-        () async {
-      final a = await Device.create('a');
-      final b = await Device.create('b',
-          clock: ManualClock(
-              baseMillis + const Duration(hours: 1).inMilliseconds));
-      await b.replica.set('sessions', 's1', {'note': 'B mit Uhr +1h'});
-      await syncPair(a, b);
-      // A korrigiert danach, obwohl seine Wanduhr "vor" B liegt.
-      a.clock.advance(_minute);
-      await a.replica.set('sessions', 's1', {'note': 'A korrigiert'});
-      await syncPair(a, b);
-      expect(await b.values('sessions', 's1'), {'note': 'A korrigiert'});
-      await expectConverged([a, b]);
-    });
+  group('Uhren (ohne Server)', () {
+    // Mit Server kommen zukunftsdatierte LWW-Änderungen in Quarantäne, siehe
+    // sync_test.dart. Ohne Serverstempel gibt es keine Quarantäne, aber die
+    // eigene Uhr wird trotzdem nicht vorgezogen.
 
-    test('HLC weit in der Zukunft wird markiert, die eigene Uhr springt nicht',
+    test('empfangene HLC zieht die eigene Uhr höchstens bis jetzt + maxDrift',
         () async {
       final a = await Device.create('a');
       final b = await Device.create('b',
@@ -278,24 +266,24 @@ void main() {
               ManualClock(baseMillis + const Duration(days: 3).inMilliseconds));
       final future = await b.replica.set('sessions', 's1', {'note': 'Zukunft'});
       final result = await push(b, a);
-      expect(result.futureDated, [future.id]);
       expect(result.accepted, [future.id]);
-      expect(await a.replica.flagged(), [future.id]);
-      // Angenommen und zusammengeführt, damit alle Geräte konvergieren.
-      expect(await a.values('sessions', 's1'), {'note': 'Zukunft'});
-      expect(a.replica.clock.millis, lessThan(future.hlc.millis));
+      expect(result.quarantined, isEmpty);
+      expect(a.replica.clock.millis,
+          a.clock.millis + const Duration(minutes: 5).inMilliseconds);
+      final own = await a.replica.set('subjects', 'm', {'name': 'Mathe'});
+      expect(own.hlc.millis - a.clock.millis,
+          lessThanOrEqualTo(const Duration(minutes: 5).inMilliseconds));
       await syncPair(a, b);
       await expectConverged([a, b]);
     });
 
-    test('knapp in der Zukunft (< 1 Tag) wird normal übernommen', () async {
+    test('Vorlauf unter maxDrift wird normal übernommen', () async {
       final a = await Device.create('a');
       final b = await Device.create('b',
           clock: ManualClock(
-              baseMillis + const Duration(hours: 5).inMilliseconds));
+              baseMillis + const Duration(minutes: 3).inMilliseconds));
       final change = await b.replica.set('sessions', 's1', {'note': 'x'});
-      final result = await push(b, a);
-      expect(result.futureDated, isEmpty);
+      await push(b, a);
       final next = await a.replica.set('sessions', 's1', {'note': 'y'});
       expect(next.hlc > change.hlc, isTrue);
       expect(await a.values('sessions', 's1'), {'note': 'y'});
@@ -385,12 +373,12 @@ void main() {
 
     test('unbekannte Schlüssel der Änderung gehen nicht verloren', () async {
       final change = fromNewerApp(
-          fields: {'note': 'x'}, extra: {'signature': 'abc', 'seq': 17});
+          fields: {'note': 'x'}, extra: {'signature': 'abc', 'keyId': 17});
       await a.replica.receive([change]);
       await syncPair(a, c);
       final forwarded =
           (await c.replica.changes()).singleWhere((x) => x.id == change.id);
-      expect(forwarded.extra, {'signature': 'abc', 'seq': 17});
+      expect(forwarded.extra, {'signature': 'abc', 'keyId': 17});
       expect(forwarded.sameContentAs(change), isTrue);
     });
 
