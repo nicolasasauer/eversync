@@ -12,6 +12,14 @@ import 'store.dart';
 /// Entscheidungen über die Quarantäne). Liegt im Namensraum der App.
 const String internalCollection = '_eversync';
 
+/// Reservierte Sammlung mit den gekoppelten Geräten (Feld-LWW, Grabsteine).
+/// Sie wird wie normale Daten synchronisiert, damit eine Kopplung mit einem
+/// Gerät für alle gilt.
+const String devicesCollection = '_devices';
+
+/// Interne Sammlungen, die wie Datensätze materialisiert werden.
+const Set<String> internalRecordCollections = {devicesCollection};
+
 /// Ergebnis von [Replica.receive].
 final class ReceiveResult {
   const ReceiveResult({
@@ -161,6 +169,50 @@ final class Replica {
       }
     }
     return _writeOne(collection, entity, Ops.set, fields);
+  }
+
+  /// Setzt Felder eines Datensatzes in einer internen Sammlung (z. B.
+  /// [devicesCollection]). Für Bibliotheken auf eversync, nicht für Apps.
+  Future<Change> setInternal(
+    String collection,
+    String entity,
+    Map<String, Object?> fields,
+  ) {
+    _requireInternal(collection);
+    if (fields.isEmpty) {
+      throw ArgumentError.value(fields, 'fields', 'keine Felder');
+    }
+    return _writeOne(collection, entity, Ops.set, fields);
+  }
+
+  /// Löscht einen Datensatz einer internen Sammlung.
+  Future<Change> deleteInternal(String collection, String entity) {
+    _requireInternal(collection);
+    return _writeOne(collection, entity, Ops.delete, const {});
+  }
+
+  /// Ein Datensatz einer internen Sammlung, falls er existiert.
+  Future<EntityState?> getInternal(String collection, String entity) {
+    _requireInternal(collection);
+    return _store.transaction((tx) async {
+      final state = await tx.entity(collection, entity);
+      return state != null && state.exists ? state : null;
+    });
+  }
+
+  /// Alle existierenden Datensätze einer internen Sammlung, sortiert nach ID.
+  Future<List<EntityState>> listInternal(String collection) {
+    _requireInternal(collection);
+    return _store.transaction((tx) async => [
+          for (final s in await tx.entities(collection))
+            if (s.exists) s,
+        ]..sort((a, b) => a.entity.compareTo(b.entity)));
+  }
+
+  void _requireInternal(String collection) {
+    if (!internalRecordCollections.contains(collection)) {
+      throw ArgumentError.value(collection, 'collection', 'nicht intern');
+    }
   }
 
   /// Löscht einen Datensatz (Grabstein).
@@ -458,7 +510,10 @@ final class Replica {
   /// Grabsteinen und HLC je Feld). Zwei Geräte sind genau dann konvergiert,
   /// wenn ihre Snapshots gleich sind.
   Future<String> snapshot() => _store.transaction((tx) async {
-        final names = schema.collections.keys.toList()..sort();
+        final names = [
+          ...schema.collections.keys,
+          ...internalRecordCollections,
+        ]..sort();
         return canonicalJson({
           for (final name in names)
             name: {
@@ -479,9 +534,13 @@ final class Replica {
 
   // ---------------------------------------------------------------------
 
-  CollectionKind? _kindOf(Change change) => change.app == schema.app
-      ? schema.collections[change.collection]?.kind
-      : null;
+  CollectionKind? _kindOf(Change change) {
+    if (change.app != schema.app) return null;
+    if (internalRecordCollections.contains(change.collection)) {
+      return CollectionKind.records;
+    }
+    return schema.collections[change.collection]?.kind;
+  }
 
   /// LWW-Änderung, die zukunftsdatiert ist und deshalb nicht materialisiert
   /// wird.

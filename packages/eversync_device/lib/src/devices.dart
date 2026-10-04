@@ -1,0 +1,94 @@
+import 'package:eversync/eversync.dart';
+
+import 'identity.dart';
+
+/// Ein gekoppeltes Gerät, wie es in der synchronisierten Geräteliste
+/// ([devicesCollection]) steht. Schlüssel ist der Fingerabdruck.
+final class DeviceRecord {
+  DeviceRecord({
+    required this.fingerprint,
+    required this.certificatePem,
+    required this.deviceId,
+    required this.name,
+    this.addresses = const [],
+  }) {
+    if (DeviceIdentity.fingerprintOfPem(certificatePem) != fingerprint) {
+      throw ArgumentError.value(
+          fingerprint, 'fingerprint', 'passt nicht zum Zertifikat');
+    }
+  }
+
+  /// Aus einem Eintrag der Geräteliste. Wirft [FormatException], wenn der
+  /// Eintrag unvollständig ist oder Zertifikat und Fingerabdruck nicht
+  /// zusammenpassen.
+  factory DeviceRecord.fromState(EntityState state) =>
+      DeviceRecord.fromJson({...state.values, 'fingerprint': state.entity});
+
+  factory DeviceRecord.fromJson(Map<String, Object?> json) {
+    final fp = json['fingerprint'];
+    final cert = json['certificate'];
+    final deviceId = json['deviceId'];
+    final name = json['name'];
+    final addresses = json['addresses'] ?? const <Object?>[];
+    if (fp is! String ||
+        cert is! String ||
+        deviceId is! String ||
+        name is! String ||
+        addresses is! List<Object?> ||
+        addresses.any((a) => a is! String)) {
+      throw const FormatException('Geräteeintrag unvollständig');
+    }
+    try {
+      return DeviceRecord(
+        fingerprint: fp,
+        certificatePem: cert,
+        deviceId: deviceId,
+        name: name,
+        addresses: addresses.cast<String>(),
+      );
+    } on ArgumentError catch (e) {
+      throw FormatException('Geräteeintrag: ${e.message}');
+    }
+  }
+
+  final String fingerprint;
+  final String certificatePem;
+
+  /// Gerätekennung in der HLC ([Replica.deviceId]).
+  final String deviceId;
+
+  final String name;
+
+  /// Bekannte Adressen (`host:port`), wichtigste zuerst.
+  final List<String> addresses;
+
+  Map<String, Object?> toFields() => {
+        'certificate': certificatePem,
+        'deviceId': deviceId,
+        'name': name,
+        'addresses': addresses,
+      };
+
+  Map<String, Object?> toJson() => {'fingerprint': fingerprint, ...toFields()};
+}
+
+/// Liest die Geräteliste; unlesbare Einträge werden übersprungen (aber nie
+/// gelöscht).
+Future<List<DeviceRecord>> readDevices(Replica replica) async => [
+      for (final state in await replica.listInternal(devicesCollection))
+        if (_tryParse(state) case final record?) record,
+    ];
+
+/// Ein Gerät aus der Liste oder `null`, wenn es nicht (mehr) gekoppelt ist.
+Future<DeviceRecord?> readDevice(Replica replica, String fingerprint) async {
+  final state = await replica.getInternal(devicesCollection, fingerprint);
+  return state == null ? null : _tryParse(state);
+}
+
+DeviceRecord? _tryParse(EntityState state) {
+  try {
+    return DeviceRecord.fromState(state);
+  } on FormatException {
+    return null;
+  }
+}

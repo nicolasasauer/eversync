@@ -9,6 +9,7 @@ Netzwerk; der HTTP-Transport liegt getrennt in `package:eversync/http.dart`.
 - `SyncSchema`, `Collection`, `Field.lww()`, `Collection.appendOnly()`
 - `mergeChange`: Feld-LWW, Grabsteine, Anhänge (kommutativ, assoziativ, idempotent)
 - `Replica`: lokale Kopie einer App mit Protokoll, Outbox, materialisiertem Zustand und Quarantäne (`quarantine()`, `confirm()`, `discard()`, `flagged()`)
+- Interne Sammlungen (`_devices` für die Geräteliste, `setInternal()`/`listInternal()`): werden wie Daten synchronisiert, sind aber für Bibliotheken auf eversync gedacht, nicht für Apps
 - `SyncStore`, `MemoryStore`: Speicher-Schnittstelle mit Transaktionen, In-Memory-Implementierung
 
 **Protokoll**

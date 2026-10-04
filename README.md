@@ -4,11 +4,56 @@ Robuste, offline-first Synchronisierung für eigene Flutter/Dart-Apps – über 
 
 - **Nie Daten verlieren:** Outbox, idempotente Übertragung, transaktionale Speicherung
 - **Generisch:** Apps beschreiben ihre Daten per Schema, eversync übernimmt Transport und Zusammenführung
-- **Konfliktfrei:** Last-Write-Wins pro Feld mit Hybrid Logical Clock, Grabsteine, reine Anhänge-Sammlungen, Blobs
+- **Konfliktfrei:** Last-Write-Wins pro Feld mit Hybrid Logical Clock, Grabsteine, reine Anhänge-Sammlungen
+- **Robust gegen falsche Uhren:** Versatzkorrektur, begrenzte HLC, Quarantäne für Änderungen aus der Zukunft
 - **Einfacher Server:** kennt keine App-Logik, läuft als kleiner Dienst auf dem Pi
+- **Direkt zwischen Geräten:** Kopplung per QR-Code oder Code, immer TLS, nur gekoppelte Geräte
 
-Status: Meilensteine 1–3: Kern, Protokoll mit Relay und Mesh ([`packages/eversync`](packages/eversync)) und dauerhafter SQLite-Speicher ([`packages/eversync_sqlite`](packages/eversync_sqlite)). Konzept und nächste Schritte: [docs/KONZEPT.md](docs/KONZEPT.md).
+## Pakete
 
-Lizenz: [MIT](LICENSE).
+| Paket | Inhalt | Stand |
+|---|---|---|
+| [`packages/eversync`](packages/eversync) | Kern (reines Dart, ohne Netzwerkzwang): Datenmodell, HLC, Zusammenführung, Quarantäne, Protokoll, Relay-Logik, Sync-Client, Geräte als Gegenstelle | Meilensteine 1–2 |
+| [`packages/eversync_sqlite`](packages/eversync_sqlite) | dauerhafter Speicher auf SQLite (Android, iOS, Windows, macOS, Linux, Server) | Meilenstein 3 |
+| [`packages/eversync_device`](packages/eversync_device) | Server auf dem Gerät, Kopplung per QR-Code/Code, synchronisierte Geräteliste | in Arbeit |
+| `packages/eversync_flutter` | Lebenszyklus, Hintergrund-Sync, Gerätesuche im WLAN, QR-Code | geplant |
+| `server/` | Relay auf dem Pi (`eversync-server`) | geplant (Meilenstein 4) |
 
-Geplante Nutzer: [streitkarte](https://github.com/nicolasasauer/streitkarte), focus-flow, studiplan.
+## Schnellstart
+
+```dart
+import 'package:eversync/eversync.dart';
+import 'package:eversync_sqlite/eversync_sqlite.dart';
+import 'package:eversync_device/eversync_device.dart';
+
+final schema = SyncSchema(app: 'studiplan/bachelor', version: 1, collections: {
+  'lectures': Collection(fields: {'name': const Field.lww(), 'ects': const Field.lww()}),
+});
+
+final replica = await Replica.open(
+  schema: schema,
+  deviceId: deviceId,
+  store: SqliteStore.open('${dir.path}/studiplan-bachelor.db'),
+);
+await replica.set('lectures', 'l1', {'name': 'Analysis', 'ects': 9});
+
+// Direkt zwischen eigenen Geräten
+final mesh = await DeviceMesh.start(replica: replica, identity: identity, name: 'Laptop');
+final invitation = await mesh.invite();   // als QR-Code oder Code anzeigen
+// auf dem anderen Gerät: await mesh.pair(PairingTarget.fromUri(gescannt));
+await mesh.syncAll();
+```
+
+Die READMEs der Pakete beschreiben die Einzelheiten und Tests.
+
+## Entwicklung
+
+```sh
+cd packages/eversync && dart test          # ebenso eversync_sqlite, eversync_device
+```
+
+Die CI prüft jedes Paket mit Dart 3.5.0 (Mindestversion) und der aktuellen stabilen Version, SQLite und Geräte-Sync zusätzlich unter Windows.
+
+Konzept, Entscheidungen und offene Punkte: [docs/KONZEPT.md](docs/KONZEPT.md). Erkenntnisse aus focus-flow: [docs/ERKENNTNISSE-FOCUS-FLOW.md](docs/ERKENNTNISSE-FOCUS-FLOW.md).
+
+Lizenz: [MIT](LICENSE). Geplante Nutzer: [streitkarte](https://github.com/nicolasasauer/streitkarte), focus-flow, studiplan.
