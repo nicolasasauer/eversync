@@ -304,6 +304,40 @@ Der Einmal-Schlüssel dient nur der Kopplung. Die dauerhaften Geräteschlüssel 
 
 **Gegenstelle finden:** Im lokalen WLAN machen sich gekoppelte und koppelbereite Geräte per mDNS/Bonjour bekannt; das neue Gerät findet die Gegenstelle damit auch beim abgetippten Code automatisch. Im Tailnet zusätzlich über den Tailscale-Gerätenamen. Gefundene Adressen werden zu den gekoppelten Geräten gespeichert und bei Änderung aktualisiert.
 
+### Nutzerabläufe (durchgespielt 04.10.2026)
+
+Als Tests in `packages/eversync_device/test/user_journey_test.dart`.
+
+**Ablauf 1: zwei Geräte direkt verbinden.** Beide Geräte laufen zunächst allein (lokaler Modus). Laptop: „Gerät hinzufügen“ zeigt QR-Code und Code. Handy scannt, die Kopplung synchronisiert sofort, beide haben die Daten beider Geräte. Auf dem Laptop ist nichts weiter einzurichten. Offline geänderte Daten werden beim nächsten Sync feldweise zusammengeführt. *Funktioniert.*
+
+**Ablauf 2: zwei Geräte über das Relay.** Auf jedem Gerät die Adresse des Relays eintragen, danach synchronisieren alle über den Pi. *Funktioniert, aber:* Das Relay prüft noch niemanden (Meilenstein 4), und das Relay muss heute auf jedem Gerät einzeln eingetragen werden.
+
+**Ablauf 3: von direkt zum Relay wechseln.** Sobald ein Gerät das Relay kennt, lädt es alles hoch, auch die Änderungen der anderen Geräte, die es direkt bekommen hat (Outbox). Die Stempel des Relays erreichen die übrigen Geräte auch auf dem direkten Weg. Danach kann der direkte Sync abgeschaltet oder parallel weiterbenutzt werden, ohne Verlust und ohne doppeltes Hochladen. *Funktioniert.*
+
+**Lücken, die dabei sichtbar wurden:**
+- **Relay in der Geräteliste (entschieden 04.10.2026).** Das Relay wird wie ein Gerät gekoppelt und steht mit Rolle `relay` in der synchronisierten Geräteliste: auf einem Gerät eingetragen, gilt es für alle. Es prüft Anfragen mit derselben Challenge-Anmeldung; entfernte Geräte verlieren auch dort sofort den Zugang. Das **ersetzt** die Anmeldung mit Benutzername und Passwort aus Abschnitt 9.
+  - Der Pi läuft meist ohne Bildschirm. `eversync-server` bietet deshalb eine kleine Weboberfläche auf einem eigenen Port, die Einladung als QR-Code und als Code zeigt. Ohne Kamera koppelt man über IP und Port plus Code.
+  - Die Einladung des Relays enthält **alle** Adressen (Tailscale zuerst, dann Heimnetz). Nach der Kopplung steht der Relay-Eintrag mit allen Adressen in der Geräteliste, auch wenn man beim Koppeln nur eine IP eingegeben hat. Die zuletzt erfolgreiche Adresse wird zuerst probiert, die anderen bleiben immer erhalten: Daheim läuft der Sync übers Heimnetz, unterwegs fällt er auf Tailscale zurück (umgesetzt in `DeviceTransport`).
+  - Die Weboberfläche ist mit einem Admin-Passwort geschützt (entschieden 04.10.2026), sonst könnte jeder im Heimnetz den Code ablesen und sich koppeln. Das Passwort wird beim ersten Start erzeugt und im Log ausgegeben (änderbar) und gehasht gespeichert.
+- **Code ohne QR-Code.** Er enthält weder Adresse noch Namensraum. Das neue Gerät muss das Konto vorher wählen, und die Adresse kommt aus der Suche im WLAN (mDNS, `eversync_flutter`) oder von Hand.
+- **Sync-Anlässe.** Erledigt (04.10.2026): `SyncScheduler` (siehe unten).
+- **Benachrichtigung der Oberfläche.** Erledigt (04.10.2026): `Replica.updates` meldet nach jeder festgeschriebenen Transaktion, welche Datensätze sich geändert haben.
+
+### Sync-Anlässe und Hintergrund-Sync (entschieden 04.10.2026)
+
+Aufteilung:
+- **`eversync` (reines Dart):** ein `SyncScheduler` für alle Gegenstellen (Relay und Geräte). Anlässe: App-Start, kurz nach einer eigenen Änderung (entprellt, z. B. 2 s), regelmäßig während die App offen ist (z. B. alle 5 min), auf Anforderung; nach Fehlern Backoff. Dazu ein Änderungs-Stream der `Replica` (welche Sammlungen und Datensätze sich geändert haben), damit die Oberfläche sich selbst aktualisiert.
+- **`eversync_flutter`:** Lebenszyklus (beim Zurückkehren in die App sofort syncen, im Hintergrund Timer stoppen), Netzwechsel, Hintergrund-Sync. Android über WorkManager (frühestens alle 15 min, nur mit Netz, nicht bei niedrigem Akku), iOS über `BGAppRefreshTask` (vom System bestimmt), Desktop solange die App läuft. Im Hintergrund ist das Gerät nur Client: Ein Handy kann den Laptop oder das Relay abfragen, aber nicht selbst als Server erreichbar bleiben (dafür bräuchte es einen Vordergrunddienst).
+- **App:** Einstellungen (Intervall, nur im WLAN, Hintergrund-Sync an/aus) und die Anzeige. Beim Start zeigt die App sofort die lokalen Daten (offline-first, nie auf das Netz warten), startet im Hintergrund einen Sync und aktualisiert die Anzeige über den Änderungs-Stream, sobald etwas Neues da ist. Der Sync-Status (`SyncStatus`) liefert „wird aktualisiert“, „aktualisiert vor x min“ oder „offline“.
+
+Standardwerte (anpassbar über `SyncSchedule`): Vordergrund alle 5 min und 2 s nach jeder Änderung; nach Fehlern 15 s, dann doppelt so lange, höchstens bis zum Intervall; Hintergrund alle 30 min, nur mit Netz, nicht bei niedrigem Akku.
+
+Umgesetzt in `eversync` (04.10.2026):
+- `Replica.updates`: eine `ReplicaUpdate` pro festgeschriebener Transaktion, die den sichtbaren Zustand verändert hat, mit Sammlungen und Datensätzen, `remote` (empfangen oder eigene Änderung) und `rebuilt` (Neuaufbau, alles kann sich geändert haben). Zurückgerollte Transaktionen, Duplikate, verlierende LWW-Änderungen und Änderungen in Quarantäne melden nichts.
+- `SyncScheduler` mit Aufträgen (`SyncScheduler.client(...)` für Relay oder einzelnes Gerät, `DeviceMesh.job` für alle gekoppelten Geräte). Runden laufen nie gleichzeitig, Anlässe während einer Runde ergeben genau eine weitere. Nur eigene Änderungen lösen eine Runde aus, empfangene nicht (sonst würden sich zwei Geräte gegenseitig anstoßen). `pause()`/`resume()` für den Lebenszyklus, `runOnce()` für den Hintergrund-Sync des Betriebssystems. Die Hintergrund-Werte in `SyncSchedule` wertet erst `eversync_flutter` aus.
+
+**Hintergrund-Sync im Mesh-Modus (entschieden 04.10.2026):** ja. Im Hintergrund fragt das Gerät als Client die erreichbaren Geräte ab (z. B. das gesperrte Tablet daheim den Laptop). Eine Verzögerung von 15–30 Minuten ist in Ordnung. Die Häufigkeit ist in eversync konfigurierbar.
+
 ---
 
 ## 9. Migration der Apps
@@ -320,6 +354,7 @@ Der Einmal-Schlüssel dient nur der Kopplung. Die dauerhaften Geräteschlüssel 
 - Reihenfolge: Heute zählt die Array-Position (`sortSemesterLectures` sortiert sie dauerhaft um). Beim Import wird daraus ein Sortierfeld.
 - Verwaiste Vorlesungen: Löscht ein Gerät ein Semester, während ein anderes eine Vorlesung hineinlegt, zeigt die Vorlesung auf einen Grabstein. Regel in der App: Vorlesungen ohne existierendes Semester erscheinen im Parkplatz.
 - `importJson` und `initializePlan` ersetzen heute den ganzen Plan. Sie müssen in `set`/`delete` gegen den aktuellen Stand übersetzt werden.
+- **Offen (Wunsch 04.10.2026):** Konten in studiplan grundsätzlich überdenken. Meist ist es eine Person mit mehreren Plänen; „Konto anlegen“ verwirrt eher. Richtung: keine Konten, sondern mehrere Pläne als Daten in *einem* Namensraum (`studiplan`), Zugriff über gekoppelte Geräte. Die Anmeldung per Benutzername und Passwort am Server entfällt ohnehin (siehe Abschnitt 8, Relay in der Geräteliste). Mit der studiplan-Session abstimmen.
 - Konten (entschieden 02.10.2026): Ein Konto entspricht einem Studium (z. B. Bachelor und Master getrennt). Man legt Konten selbst in der App an. Die App startet ohne Konto im lokalen Modus, die Freigabe für andere Geräte kommt später (in studiplan umgesetzt mit „Mit Server synchronisieren“).
   - Jedes Konto ist ein eigener Namensraum, z. B. `app = "studiplan/<konto>"`. Merge-Logik, `seq` und Cursor bleiben unverändert.
   - Der Server prüft generisch, ob ein Token für den Namensraum freigegeben ist (bei `POST /v1/changes` und `GET /v1/changes`). Das ist keine App-Logik.
@@ -350,4 +385,5 @@ Der Einmal-Schlüssel dient nur der Kopplung. Die dauerhaften Geräteschlüssel 
 - Meilenstein 2 ist umgesetzt, einschließlich Geräten als Gegenstelle (`ReplicaPeer`, siehe **Mesh-Modus** in Abschnitt 6): `Relay` (Server-Logik ohne Socket, im Speicher), `SyncApi` (Routing ohne Socket), `InMemoryTransport`, `HttpTransport` (`package:eversync/http.dart`), `SyncClient` mit Cursor pro Gegenstelle, Neubefüllung bei neuer Server-ID, Sync-Status und Backoff. Dazu Uhrversatz, HLC-Begrenzung und Quarantäne wie in Abschnitt 7 beschrieben. Fehlerinjektion: verlorene Anfragen und Antworten, doppelte und vertauschte Zustellung, volle Platte (auch nur bei Daten-Transaktionen), Server-Neustart, Datenverlust am Server, verstellte Uhren; zusätzlich eigenschaftsbasiert.
 - Meilenstein 3 ist umgesetzt: `packages/eversync_sqlite` mit `SqliteStore` auf `package:sqlite3` (entschieden 03.10.2026: reines Dart statt `sqflite`, damit dasselbe Paket in Apps auf Android, Windows und Linux und später im Server läuft; 2.x, weil 3.x Dart ≥ 3.10 verlangt). WAL, `synchronous = FULL`, eine Transaktion pro Replica-Vorgang, Kennung und Schemaversion im Dateikopf. Getestet mit Vertragstests gegen beide Speicher, Gleichwertigkeit zu `MemoryStore` (eigenschaftsbasiert, mit Neustarts), voller Platte und echten Prozessabstürzen (Abbruch in der Transaktion, SIGKILL).
 - Geräte koppeln (Abschnitt 8) ist umgesetzt in `packages/eversync_device`: Identität, Server auf dem Gerät, Kopplung per QR-Code und Code, synchronisierte Geräteliste, Entfernen, Adress-Rangfolge. Es fehlen noch die Gerätesuche im WLAN (mDNS, braucht `eversync_flutter`) und die Ende-zu-Ende-Verschlüsselung.
-- Aus Abschnitt 6 noch nicht umgesetzt: gzip, Prüfsumme pro Stapel, `/v1/digest`, `/v1/live`, Blobs, Anmeldung. Die Auslöser (App-Start, entprellt nach Änderung, Netzwechsel) gehören zu `eversync_flutter`; `SyncClient.nextRetryDelay` liefert dafür das Backoff.
+- Sync-Planer und Änderungs-Stream (Abschnitt 8, **Sync-Anlässe**) sind umgesetzt (`SyncScheduler`, `Replica.updates`). Lebenszyklus, Netzwechsel und Hintergrund-Sync bindet später `eversync_flutter` an.
+- Aus Abschnitt 6 noch nicht umgesetzt: gzip, Prüfsumme pro Stapel, `/v1/digest`, `/v1/live`, Blobs, Anmeldung.

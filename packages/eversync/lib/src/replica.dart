@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'change.dart';
@@ -48,6 +49,35 @@ final class ReceiveResult {
 
   /// Zukunftsdatierte `appendOnly`-Einträge: angewandt, aber markiert.
   final List<String> flagged;
+}
+
+/// Meldung des Änderungs-Streams ([Replica.updates]): welche Datensätze sich
+/// im materialisierten Zustand geändert haben. Kommt erst, nachdem die
+/// Transaktion festgeschrieben ist.
+final class ReplicaUpdate {
+  ReplicaUpdate._(this.entities, {required this.remote, required this.rebuilt});
+
+  /// Geänderte Datensätze je Sammlung (auch interne wie `_devices`).
+  final Map<String, Set<String>> entities;
+
+  /// `true`, wenn die Änderung empfangen wurde (Sync), `false` bei eigenen
+  /// Schreibvorgängen.
+  final bool remote;
+
+  /// Der Zustand wurde vollständig neu aufgebaut; alles kann sich geändert
+  /// haben.
+  final bool rebuilt;
+
+  /// Ob sich in [collection] etwas geändert hat.
+  bool affects(String collection) =>
+      rebuilt || entities.containsKey(collection);
+
+  /// Geänderte Datensätze in [collection].
+  Set<String> entitiesIn(String collection) => entities[collection] ?? const {};
+
+  @override
+  String toString() =>
+      'ReplicaUpdate(${remote ? 'empfangen' : 'lokal'}${rebuilt ? ', neu aufgebaut' : ''}, $entities)';
 }
 
 /// Entscheidung über eine Änderung in Quarantäne.
@@ -115,6 +145,49 @@ final class Replica {
   final SyncStore _store;
   final HlcClock _clock;
   final IdGenerator _ids;
+  final StreamController<ReplicaUpdate> _updates =
+      StreamController<ReplicaUpdate>.broadcast();
+  Map<String, Set<String>>? _touched;
+
+  /// Änderungs-Stream: eine Meldung pro festgeschriebener Transaktion, die
+  /// den sichtbaren Zustand verändert hat (eigene Schreibvorgänge und
+  /// empfangene Änderungen). Die Oberfläche hört darauf und lädt die
+  /// betroffenen Daten neu.
+  Stream<ReplicaUpdate> get updates => _updates.stream;
+
+  /// Beendet den Änderungs-Stream.
+  Future<void> close() => _updates.close();
+
+  /// Führt eine Transaktion aus, merkt sich die geänderten Datensätze und
+  /// meldet sie nach dem Festschreiben.
+  Future<T> _mutate<T>(
+    Future<T> Function(StoreTransaction tx) action, {
+    bool remote = false,
+    bool rebuilt = false,
+  }) async {
+    final touched = <String, Set<String>>{};
+    final result = await _store.transaction((tx) async {
+      // Transaktionen laufen nacheinander, das Feld gehört also immer genau
+      // dieser Aktion.
+      _touched = touched;
+      try {
+        return await action(tx);
+      } finally {
+        _touched = null;
+      }
+    });
+    if ((touched.isNotEmpty || rebuilt) && !_updates.isClosed) {
+      _updates.add(ReplicaUpdate._(
+        {for (final e in touched.entries) e.key: Set.unmodifiable(e.value)},
+        remote: remote,
+        rebuilt: rebuilt,
+      ));
+    }
+    return result;
+  }
+
+  void _markTouched(String collection, String entity) =>
+      (_touched?[collection] ??= {})?.add(entity);
 
   /// Aktueller Stand der Uhr dieses Geräts.
   Hlc get clock => _clock.last;
@@ -238,7 +311,7 @@ final class Replica {
     String op,
     Map<String, Object?> fields,
   ) =>
-      _store.transaction((tx) => _write(tx, collection, entity, op, fields));
+      _mutate((tx) => _write(tx, collection, entity, op, fields));
 
   Future<Change> _write(
     StoreTransaction tx,
@@ -290,7 +363,7 @@ final class Replica {
     Map<String, String?> meta = const {},
   }) {
     final batch = List.of(changes);
-    return _store.transaction((tx) async {
+    return _mutate(remote: true, (tx) async {
       final accepted = <String>[];
       final duplicate = <String>[];
       final conflicting = <String>[];
@@ -378,7 +451,7 @@ final class Replica {
   /// Bestätigt eine Änderung in Quarantäne: Erzeugt eine neue Änderung mit
   /// gleichem Inhalt und aktueller HLC und verteilt die Entscheidung. Das
   /// Original bleibt in Quarantäne. Gibt die neue Änderung zurück.
-  Future<Change> confirm(String changeId) => _store.transaction((tx) async {
+  Future<Change> confirm(String changeId) => _mutate((tx) async {
         final original = await _requireQuarantined(tx, changeId);
         final replacement = await _write(tx, original.collection,
             original.entity, original.op, original.fields);
@@ -391,7 +464,7 @@ final class Replica {
 
   /// Verwirft eine Änderung in Quarantäne. Sie bleibt dauerhaft in
   /// Quarantäne, die Entscheidung wird verteilt.
-  Future<void> discard(String changeId) => _store.transaction((tx) async {
+  Future<void> discard(String changeId) => _mutate((tx) async {
         await _requireQuarantined(tx, changeId);
         await _write(tx, internalCollection, changeId, Ops.resolve, {
           'decision': QuarantineDecision.discarded.name,
@@ -525,7 +598,7 @@ final class Replica {
   /// Baut den materialisierten Zustand vollständig aus dem Protokoll neu
   /// auf, z. B. nach einem Schema-Update, das bisher unbekannte Sammlungen
   /// kennt.
-  Future<void> rebuild() => _store.transaction((tx) async {
+  Future<void> rebuild() => _mutate(rebuilt: true, (tx) async {
         await tx.clearEntities();
         for (final change in await tx.changes()) {
           await _materialize(tx, change);
@@ -565,7 +638,10 @@ final class Replica {
     if (_isQuarantined(change)) return;
     final current = await tx.entity(change.collection, change.entity);
     final next = mergeChange(current, kind, change);
-    if (!identical(next, current)) await tx.putEntity(next);
+    if (!identical(next, current)) {
+      await tx.putEntity(next);
+      _markTouched(change.collection, change.entity);
+    }
   }
 
   /// Berechnet einen Datensatz aus allen seinen Änderungen neu.
@@ -575,6 +651,7 @@ final class Replica {
     String entity,
   ) async {
     await tx.removeEntity(collection, entity);
+    _markTouched(collection, entity);
     for (final change in await tx.changesFor(collection, entity)) {
       await _materialize(tx, change);
     }

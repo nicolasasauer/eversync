@@ -3,8 +3,8 @@
 /// Kern ohne Netzwerkzwang: Datenmodell, Hybrid Logical Clock,
 /// Last-Write-Wins pro Feld, Grabsteine, `appendOnly`-Sammlungen,
 /// Quarantäne zukunftsdatierter Änderungen, In-Memory-Speicher, Protokoll,
-/// Relay-Logik ohne Socket, Geräte als Gegenstelle (Mesh), In-Memory-Transport
-/// und Sync-Client.
+/// Relay-Logik ohne Socket, Geräte als Gegenstelle (Mesh), In-Memory-Transport,
+/// Sync-Client, Sync-Planer und Änderungs-Stream.
 ///
 /// Der HTTP-Transport liegt in `package:eversync/http.dart`.
 library;
@@ -34,9 +34,12 @@ export 'src/replica.dart'
         QuarantineEntry,
         ReceiveResult,
         Replica,
+        ReplicaUpdate,
         devicesCollection,
         internalCollection,
         internalRecordCollections;
+export 'src/scheduler.dart'
+    show SyncJob, SyncReason, SyncRun, SyncSchedule, SyncScheduler;
 export 'src/schema.dart'
     show Collection, CollectionKind, Field, FieldRule, SyncSchema;
 export 'src/store.dart' show MemoryStore, StoreTransaction, SyncStore;

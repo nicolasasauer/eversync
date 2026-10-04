@@ -311,6 +311,46 @@ void main() {
       expect(after, ['127.0.0.1:${restarted.server.port}']);
     });
   });
+
+  group('Sync-Planer', () {
+    const schedule = SyncSchedule(
+      onStart: false,
+      afterLocalChange: Duration(milliseconds: 20),
+      foregroundInterval: null,
+    );
+
+    test('eigene Änderung erreicht das gekoppelte Gerät von selbst', () async {
+      final a = await node('laptop');
+      final b = await node('handy');
+      await pairViaQr(a, b);
+      final scheduler = SyncScheduler(
+          replica: b.replica, jobs: [b.mesh.job], schedule: schedule);
+      addTearDown(scheduler.close);
+      scheduler.start();
+      final run = scheduler.runs.first;
+      await b.replica.set('lectures', 'l1', {'name': 'geplant'});
+      final result = await run.timeout(const Duration(seconds: 10));
+      expect(result.reason, SyncReason.localChange);
+      expect(result.ok, isTrue);
+      expect(await a.lecture('l1'), {'name': 'geplant'});
+    });
+
+    test('Gerät aus: Runde schlägt fehl, Änderung bleibt erhalten', () async {
+      final a = await node('laptop');
+      final b = await node('handy');
+      await pairViaQr(a, b);
+      await a.mesh.close();
+      nodes.remove(a);
+      final scheduler = SyncScheduler(
+          replica: b.replica, jobs: [b.mesh.job], schedule: schedule);
+      addTearDown(scheduler.close);
+      await b.replica.set('lectures', 'l1', {'name': 'offline'});
+      final run = await scheduler.syncNow();
+      expect(run.ok, isFalse);
+      expect(scheduler.failures, 1);
+      expect(await b.lecture('l1'), {'name': 'offline'});
+    });
+  });
 }
 
 Future<(int, Map<String, Object?>)> _raw(int port, String method, String path,

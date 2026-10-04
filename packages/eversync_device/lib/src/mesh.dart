@@ -105,8 +105,7 @@ final class DeviceMesh {
       app: replica.schema.app,
     );
     final inviter = result.inviter;
-    await replica.setInternal(
-        devicesCollection, inviter.fingerprint, inviter.toFields());
+    await writeDeviceIfChanged(replica, inviter);
     await replica.setMeta(_lastAddressKey(inviter.fingerprint), result.address);
     await _publishSelf();
     await syncWith(inviter.fingerprint);
@@ -140,6 +139,11 @@ final class DeviceMesh {
     }
     return reports;
   }
+
+  /// Auftrag für den [SyncScheduler]: eine Runde mit allen gekoppelten
+  /// Geräten. Erfolgreich, wenn jedes erreicht wurde; ist eines länger aus,
+  /// greift die wachsende Pause des Planers (höchstens bis zum Intervall).
+  SyncJob get job => () async => (await syncAll()).values.every((r) => r.ok);
 
   /// Sync-Status je gekoppeltem Gerät (nur für bereits versuchte).
   Map<String, SyncStatus> get statuses => {
@@ -187,15 +191,8 @@ final class DeviceMesh {
   static String _lastAddressKey(String fp) => 'device:$fp:lastAddress';
 
   /// Trägt dieses Gerät ein, wenn es fehlt oder sich etwas geändert hat.
-  Future<void> _publishSelf() async {
-    final own = await ownRecord();
-    final current = await readDevice(replica, own.fingerprint);
-    if (current == null ||
-        canonicalJson(current.toJson()) != canonicalJson(own.toJson())) {
-      await replica.setInternal(
-          devicesCollection, own.fingerprint, own.toFields());
-    }
-  }
+  Future<void> _publishSelf() async =>
+      writeDeviceIfChanged(replica, await ownRecord());
 }
 
 /// Eigene IP-Adressen mit [port]: Tailscale (100.64.0.0/10) zuerst, dann
