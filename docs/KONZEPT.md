@@ -343,6 +343,8 @@ Umgesetzt in `eversync` (04.10.2026):
 
 ## 9. Migration der Apps
 
+**Hinweis in jeder App (entschieden 04.10.2026).** Jede App, die eversync nutzt, zeigt „Powered by EverSync“ an, mindestens auf der Info-Seite („Über“) und bei den Sync-Einstellungen bzw. „Gerät hinzufügen“, möglichst als Link auf die Projektseite. Text und Link kommen aus dem Kern (`poweredByEverSync`, `everSyncUrl`), damit sie überall gleich sind. Die Weboberfläche des Relays zeigt den Hinweis in der Fußzeile.
+
 | App | Schritte |
 |---|---|
 | **streitkarte** | Erster Nutzer. `EventLog` wird zur `appendOnly`-Sammlung, Tonaufnahmen werden Blobs. Kaum Umbau, weil schon ereignisbasiert |

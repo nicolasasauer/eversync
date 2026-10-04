@@ -41,6 +41,10 @@ final scheduler = SyncScheduler(replica: phone, jobs: [SyncScheduler.client(sync
 phone.updates.where((u) => u.affects('sessions')).listen((_) => reload());
 ```
 
+## In der App erwähnen
+
+Jede App mit eversync zeigt `poweredByEverSync` („Powered by EverSync“) auf der Info-Seite und bei den Sync-Einstellungen, möglichst als Link auf `everSyncUrl`.
+
 ## Tests
 
 ```sh

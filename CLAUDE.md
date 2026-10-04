@@ -18,6 +18,7 @@ Generische, offline-first Sync-Engine für alle Apps von Nicolas (Flutter/Dart),
 - Doku und Kommentare auf Deutsch, Bezeichner im Code auf Englisch.
 - Commits nur mit der GitHub-noreply-Adresse `241658994+nicolasasauer@users.noreply.github.com` (das Repo soll später öffentlich werden).
 - Keine Tokens, Schlüssel, Tailnet-Namen oder IP-Adressen committen.
+- Jede App mit eversync zeigt „Powered by EverSync“ (Info-Seite und Sync-Einstellungen), Text und Link aus `poweredByEverSync` und `everSyncUrl`.
 
 ## Referenzen
 

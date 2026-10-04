@@ -111,6 +111,7 @@ void main() {
     final (status, html, headers) = await browser.get('/');
     expect(status, 200);
     expect(html, contains('Admin-Passwort'));
+    expect(html, contains('Powered by EverSync'));
     expect(html, isNot(contains('Gerät hinzufügen')));
     expect(headers.value('content-security-policy'),
         contains("default-src 'none'"));
