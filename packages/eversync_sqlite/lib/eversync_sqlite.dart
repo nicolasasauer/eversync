@@ -1,4 +1,5 @@
-/// Dauerhafter SQLite-Speicher für eversync.
+/// Dauerhafter SQLite-Speicher für eversync: [SqliteStore] für die Kopie
+/// einer App, [SqliteRelayStore] für das Relay.
 ///
 /// ```dart
 /// final store = SqliteStore.open('${dir.path}/studiplan.eversync.db');
@@ -7,4 +8,5 @@
 /// ```
 library;
 
+export 'src/sqlite_relay_store.dart' show SqliteRelayStore;
 export 'src/sqlite_store.dart' show SqliteStore;

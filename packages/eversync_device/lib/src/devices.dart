@@ -11,6 +11,7 @@ final class DeviceRecord {
     required this.deviceId,
     required this.name,
     this.addresses = const [],
+    this.role = deviceRole,
   }) {
     if (DeviceIdentity.fingerprintOfPem(certificatePem) != fingerprint) {
       throw ArgumentError.value(
@@ -30,12 +31,14 @@ final class DeviceRecord {
     final deviceId = json['deviceId'];
     final name = json['name'];
     final addresses = json['addresses'] ?? const <Object?>[];
+    final role = json['role'] ?? deviceRole;
     if (fp is! String ||
         cert is! String ||
         deviceId is! String ||
         name is! String ||
         addresses is! List<Object?> ||
-        addresses.any((a) => a is! String)) {
+        addresses.any((a) => a is! String) ||
+        role is! String) {
       throw const FormatException('Geräteeintrag unvollständig');
     }
     try {
@@ -45,6 +48,7 @@ final class DeviceRecord {
         deviceId: deviceId,
         name: name,
         addresses: addresses.cast<String>(),
+        role: role,
       );
     } on ArgumentError catch (e) {
       throw FormatException('Geräteeintrag: ${e.message}');
@@ -62,15 +66,30 @@ final class DeviceRecord {
   /// Bekannte Adressen (`host:port`), wichtigste zuerst.
   final List<String> addresses;
 
+  /// [deviceRole] oder [relayRole]. Unbekannte Rollen bleiben erhalten.
+  final String role;
+
+  /// Ob der Eintrag ein Relay ist.
+  bool get isRelay => role == relayRole;
+
   Map<String, Object?> toFields() => {
         'certificate': certificatePem,
         'deviceId': deviceId,
         'name': name,
         'addresses': addresses,
+        // Nur abweichende Rollen speichern, damit ältere Einträge gleich
+        // bleiben.
+        if (role != deviceRole) 'role': role,
       };
 
   Map<String, Object?> toJson() => {'fingerprint': fingerprint, ...toFields()};
 }
+
+/// Rolle eines gewöhnlichen Geräts.
+const String deviceRole = 'device';
+
+/// Rolle des Relays (Server auf dem Pi).
+const String relayRole = 'relay';
 
 /// Liest die Geräteliste; unlesbare Einträge werden übersprungen (aber nie
 /// gelöscht).

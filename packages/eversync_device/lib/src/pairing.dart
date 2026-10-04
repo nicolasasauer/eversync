@@ -17,7 +17,7 @@ const int maxPairingAttempts = 5;
 /// Gilt für genau ein Gerät und kurze Zeit.
 final class PairingInvitation {
   PairingInvitation({
-    required this.app,
+    this.app,
     required this.fingerprint,
     required this.secret,
     required this.addresses,
@@ -25,8 +25,9 @@ final class PairingInvitation {
     required this.expiresAt,
   });
 
-  /// Namensraum (z. B. `studiplan/bachelor`).
-  final String app;
+  /// Namensraum (z. B. `studiplan/bachelor`). `null` beim Relay: Das neue
+  /// Gerät bringt seinen Namensraum mit.
+  final String? app;
 
   /// Fingerabdruck des einladenden Geräts.
   final String fingerprint;
@@ -58,7 +59,7 @@ final class PairingInvitation {
         host: 'pair',
         queryParameters: {
           'v': '1',
-          'app': app,
+          if (app != null) 'app': app!,
           'fp': fingerprint,
           's': secret,
           'n': name,
@@ -103,7 +104,7 @@ final class PairingTarget {
       fingerprintPrefix: fp,
       secret: secret,
       addresses: List.unmodifiable(q['a'] ?? const <String>[]),
-      app: one('app'),
+      app: q.containsKey('app') ? one('app') : null,
       name: q['n']?.first,
     );
   }
@@ -131,7 +132,7 @@ final class PairingTarget {
 
   final List<String> addresses;
 
-  /// Namensraum, nur beim QR-Code bekannt.
+  /// Namensraum, nur beim QR-Code eines Geräts bekannt (beim Relay nie).
   final String? app;
 
   final String? name;

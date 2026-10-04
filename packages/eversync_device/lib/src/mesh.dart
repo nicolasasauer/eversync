@@ -164,6 +164,7 @@ final class DeviceMesh {
         final transport = DeviceTransport(
           identity: identity,
           peerFingerprint: fingerprint,
+          app: replica.schema.app,
           addresses: () => _addressesOf(fingerprint),
           onReachable: (a) =>
               unawaited(replica.setMeta(_lastAddressKey(fingerprint), a)),

@@ -56,3 +56,16 @@ Change sampleChange(String id,
 
 /// Ein frisches temporäres Verzeichnis, das nach dem Test gelöscht wird.
 Directory tempDir() => Directory.systemTemp.createTempSync('eversync_sqlite_');
+
+/// Durchläufe eigenschaftsbasierter Tests (`EVERSYNC_PROPERTY_RUNS`); mit
+/// `EVERSYNC_PROPERTY_SEED` genau einer.
+int propertyRuns({int defaultRuns = 100}) =>
+    Platform.environment['EVERSYNC_PROPERTY_SEED'] != null
+        ? 1
+        : int.tryParse(Platform.environment['EVERSYNC_PROPERTY_RUNS'] ?? '') ??
+            defaultRuns;
+
+/// Erster Seed (`EVERSYNC_PROPERTY_SEED`, sonst zufällig).
+int propertySeed() =>
+    int.tryParse(Platform.environment['EVERSYNC_PROPERTY_SEED'] ?? '') ??
+    Random().nextInt(1 << 30);

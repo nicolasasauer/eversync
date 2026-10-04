@@ -166,10 +166,11 @@ void main() {
 
     // Das Relay kommt dazu. Zuerst nur am Laptop eingetragen: Er lädt alles
     // hoch, auch die Änderungen des Handys.
-    final relay = Relay();
+    final storage = RelayStorage();
+    final relay = Relay(storage: storage);
     laptop.connectRelay(relay);
     await laptop.syncNow();
-    expect(relay.storage.lastSeq, greaterThanOrEqualTo(2));
+    expect(storage.lastSeq, greaterThanOrEqualTo(2));
     expect(await laptop.replica.pending(), isEmpty);
 
     // Das Handy bekommt die Stempel über den direkten Weg, seine Outbox
@@ -207,10 +208,10 @@ void main() {
     await laptop.syncNow();
     await handy.syncNow();
     expect(await handy.lecture('l1'), {'name': 'Analysis', 'ects': 9});
-    final count = relay.storage.lastSeq;
+    final count = storage.lastSeq;
     await laptop.syncNow();
     await handy.syncNow();
-    expect(relay.storage.lastSeq, count, reason: 'nichts doppelt hochgeladen');
+    expect(storage.lastSeq, count, reason: 'nichts doppelt hochgeladen');
   });
 }
 

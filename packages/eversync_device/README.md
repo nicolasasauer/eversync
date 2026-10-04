@@ -26,6 +26,14 @@ Windows, macOS und Linux.
   nach dem nächsten Sync mit allen gekoppelt; der Sync läuft in beide
   Richtungen, ohne dass auf dem anderen Gerät etwas eingerichtet werden
   muss. `remove()` entzieht einem Gerät überall den Zugang.
+- **Relay als Gerät:** Das Relay (`eversync-server`) wird genauso gekoppelt
+  und steht mit Rolle `relay` in der Liste (`DeviceRecord.isRelay`).
+  `DeviceMesh.syncAll()` synchronisiert dann auch mit ihm; der `SyncClient`
+  erkennt am `hello`, dass es ein Relay ist (Outbox, Uhrkorrektur). Seine
+  Einladung enthält keinen Namensraum, das Gerät bringt seinen mit.
+- **`PeerGate`:** Anmeldung (signierte Challenge, Sitzung je Namensraum)
+  und Kopplung, gemeinsam für den Server auf dem Gerät und das Relay. Wer
+  dazugehört, entscheidet eine `Membership`.
 
 ```dart
 final mesh = await DeviceMesh.start(
