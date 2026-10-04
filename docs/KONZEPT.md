@@ -315,7 +315,10 @@ Als Tests in `packages/eversync_device/test/user_journey_test.dart`.
 **Ablauf 3: von direkt zum Relay wechseln.** Sobald ein Gerät das Relay kennt, lädt es alles hoch, auch die Änderungen der anderen Geräte, die es direkt bekommen hat (Outbox). Die Stempel des Relays erreichen die übrigen Geräte auch auf dem direkten Weg. Danach kann der direkte Sync abgeschaltet oder parallel weiterbenutzt werden, ohne Verlust und ohne doppeltes Hochladen. *Funktioniert.*
 
 **Lücken, die dabei sichtbar wurden:**
-- **Relay in der Geräteliste.** Vorschlag: Das Relay wird wie ein Gerät gekoppelt (QR-Code oder Code, angezeigt von `eversync-server` auf der Konsole oder einer kleinen Webseite) und steht mit Rolle `relay` in der synchronisierten Geräteliste. Dann ist es auf einem Gerät eingetragen und gilt für alle, und das Relay kann Anfragen mit derselben Challenge-Anmeldung prüfen. Die Geräteliste ist für das Relay ohnehin nur eine Sammlung von Änderungen; es braucht dafür keine App-Logik. Entfernte Geräte verlieren damit auch beim Relay sofort den Zugang. **Offen:** Ob das die Anmeldung mit Benutzername und Passwort aus Abschnitt 9 (studiplan) ersetzt oder ergänzt, etwa für die Web-App.
+- **Relay in der Geräteliste (entschieden 04.10.2026).** Das Relay wird wie ein Gerät gekoppelt und steht mit Rolle `relay` in der synchronisierten Geräteliste: auf einem Gerät eingetragen, gilt es für alle. Es prüft Anfragen mit derselben Challenge-Anmeldung; entfernte Geräte verlieren auch dort sofort den Zugang. Das **ersetzt** die Anmeldung mit Benutzername und Passwort aus Abschnitt 9.
+  - Der Pi läuft meist ohne Bildschirm. `eversync-server` bietet deshalb eine kleine Weboberfläche auf einem eigenen Port, die Einladung als QR-Code und als Code zeigt. Ohne Kamera koppelt man über IP und Port plus Code.
+  - Die Einladung des Relays enthält **alle** Adressen (Tailscale zuerst, dann Heimnetz). Nach der Kopplung steht der Relay-Eintrag mit allen Adressen in der Geräteliste, auch wenn man beim Koppeln nur eine IP eingegeben hat. Die zuletzt erfolgreiche Adresse wird zuerst probiert, die anderen bleiben immer erhalten: Daheim läuft der Sync übers Heimnetz, unterwegs fällt er auf Tailscale zurück (umgesetzt in `DeviceTransport`).
+  - **Offen:** Wer die Weboberfläche sehen darf. Sonst könnte jeder im Heimnetz den Code ablesen und sich koppeln. Vorschlag: nur über Tailscale erreichbar oder mit einem Admin-Passwort, das beim ersten Start im Log steht.
 - **Code ohne QR-Code.** Er enthält weder Adresse noch Namensraum. Das neue Gerät muss das Konto vorher wählen, und die Adresse kommt aus der Suche im WLAN (mDNS, `eversync_flutter`) oder von Hand.
 - **Sync-Anlässe.** Heute ruft die App `syncAll()` bzw. `sync()` selbst auf. Es fehlt der Planer (siehe unten).
 - **Benachrichtigung der Oberfläche.** Die `Replica` meldet noch nicht, wenn empfangene Änderungen den Zustand verändert haben. Ohne das kann die App neue Daten nicht von selbst anzeigen.
@@ -329,7 +332,7 @@ Aufteilung:
 
 Standardwerte (anpassbar): Vordergrund alle 5 min und 2 s nach jeder Änderung; Hintergrund alle 30 min, nur mit Netz, nicht bei niedrigem Akku.
 
-**Offen:** ob Hintergrund-Sync auch im reinen Mesh-Modus angeboten wird (siehe ERKENNTNISSE-FOCUS-FLOW, Abschnitt 5). Technisch geht es, solange ein anderes Gerät als Server erreichbar ist, etwa der Laptop.
+**Hintergrund-Sync im Mesh-Modus (entschieden 04.10.2026):** ja. Im Hintergrund fragt das Gerät als Client die erreichbaren Geräte ab (z. B. das gesperrte Tablet daheim den Laptop). Eine Verzögerung von 15–30 Minuten ist in Ordnung. Die Häufigkeit ist in eversync konfigurierbar.
 
 ---
 
@@ -347,6 +350,7 @@ Standardwerte (anpassbar): Vordergrund alle 5 min und 2 s nach jeder Änderung; 
 - Reihenfolge: Heute zählt die Array-Position (`sortSemesterLectures` sortiert sie dauerhaft um). Beim Import wird daraus ein Sortierfeld.
 - Verwaiste Vorlesungen: Löscht ein Gerät ein Semester, während ein anderes eine Vorlesung hineinlegt, zeigt die Vorlesung auf einen Grabstein. Regel in der App: Vorlesungen ohne existierendes Semester erscheinen im Parkplatz.
 - `importJson` und `initializePlan` ersetzen heute den ganzen Plan. Sie müssen in `set`/`delete` gegen den aktuellen Stand übersetzt werden.
+- **Offen (Wunsch 04.10.2026):** Konten in studiplan grundsätzlich überdenken. Meist ist es eine Person mit mehreren Plänen; „Konto anlegen“ verwirrt eher. Richtung: keine Konten, sondern mehrere Pläne als Daten in *einem* Namensraum (`studiplan`), Zugriff über gekoppelte Geräte. Die Anmeldung per Benutzername und Passwort am Server entfällt ohnehin (siehe Abschnitt 8, Relay in der Geräteliste). Mit der studiplan-Session abstimmen.
 - Konten (entschieden 02.10.2026): Ein Konto entspricht einem Studium (z. B. Bachelor und Master getrennt). Man legt Konten selbst in der App an. Die App startet ohne Konto im lokalen Modus, die Freigabe für andere Geräte kommt später (in studiplan umgesetzt mit „Mit Server synchronisieren“).
   - Jedes Konto ist ein eigener Namensraum, z. B. `app = "studiplan/<konto>"`. Merge-Logik, `seq` und Cursor bleiben unverändert.
   - Der Server prüft generisch, ob ein Token für den Namensraum freigegeben ist (bei `POST /v1/changes` und `GET /v1/changes`). Das ist keine App-Logik.
