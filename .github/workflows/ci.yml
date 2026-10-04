@@ -33,3 +33,66 @@ jobs:
         env:
           # Mehr Zufallsdurchläufe als lokal.
           EVERSYNC_PROPERTY_RUNS: '1000'
+
+  eversync_sqlite:
+    name: packages/eversync_sqlite (Dart ${{ matrix.sdk }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: ['3.5.0', stable]
+        os: [ubuntu-latest]
+        include:
+          # Windows ist Zielplattform von studiplan (sqlite3.dll mitliefern).
+          - sdk: stable
+            os: windows-latest
+    defaults:
+      run:
+        working-directory: packages/eversync_sqlite
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: ${{ matrix.sdk }}
+      # package:sqlite3 lädt unter Linux libsqlite3.so (aus dem -dev-Paket).
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+      # Unter Windows gibt es kein System-SQLite: offizielle DLL ins
+      # Arbeitsverzeichnis legen (dort sucht Windows beim Laden).
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://www.sqlite.org/2025/sqlite-dll-win-x64-3500400.zip -OutFile sqlite.zip
+          Expand-Archive sqlite.zip -DestinationPath .
+          Get-Item sqlite3.dll
+      - run: dart pub get
+      - run: dart format --output=none --set-exit-if-changed .
+      - run: dart analyze --fatal-infos
+      - run: dart test
+        env:
+          EVERSYNC_PROPERTY_RUNS: '300'
+
+  eversync_device:
+    name: packages/eversync_device (Dart ${{ matrix.sdk }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: ['3.5.0', stable]
+        os: [ubuntu-latest]
+        include:
+          # TLS-Server und -Client auch unter Windows prüfen (studiplan).
+          - sdk: stable
+            os: windows-latest
+    defaults:
+      run:
+        working-directory: packages/eversync_device
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: ${{ matrix.sdk }}
+      - run: dart pub get
+      - run: dart format --output=none --set-exit-if-changed .
+      - run: dart analyze --fatal-infos
+      - run: dart test

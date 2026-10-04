@@ -1,0 +1,21 @@
+name: eversync_device
+description: >-
+  Geräte als Gegenstelle für eversync: Server auf dem Gerät (TLS),
+  Kopplung per QR-Code oder Code, synchronisierte Geräteliste.
+version: 0.1.0-dev
+repository: https://github.com/nicolasasauer/eversync
+publish_to: none
+
+environment:
+  sdk: ^3.5.0
+
+dependencies:
+  # ECDSA P-256, X.509 (selbst signierte Zertifikate), SHA-256, HMAC.
+  basic_utils: ^5.7.0
+  eversync:
+    path: ../eversync
+  pointycastle: ^4.0.0
+
+dev_dependencies:
+  lints: '>=4.0.0 <7.0.0'
+  test: ^1.25.0

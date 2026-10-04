@@ -274,7 +274,35 @@ Auslöser: App-Start, eigene Änderung (kurz entprellt), WebSocket-Hinweis, Netz
 - Für Geräte außerhalb des Tailnets oder fremde Nutzer: Token pro Gerät und App, gehasht gespeichert, widerrufbar.
 - Kein `Access-Control-Allow-Origin: *`. Web-Clients bekommen eine explizite Liste.
 - Eingehende Änderungen werden auf Größe und Form geprüft (wie `isValidStudyPlan` in studiplan), Rate-Limit pro Gerät.
-- **Offen:** Ende-zu-Ende-Verschlüsselung der `fields` (der Server braucht nur Metadaten). Sinnvoll, sobald nicht nur eigene Geräte beteiligt sind.
+- Ende-zu-Ende-Verschlüsselung der `fields`: siehe **Geräte koppeln** unten (zunächst optional).
+
+### Geräte koppeln (entschieden 03.10.2026)
+
+Ziel: Nur gekoppelte Geräte synchronisieren miteinander, im Tailnet und auch im lokalen WLAN ohne Tailscale. Die Kopplung ist die Grundlage für die spätere Verschlüsselung der Daten.
+
+**Identität.** Jedes Gerät erzeugt beim ersten Start ein eigenes Schlüsselpaar (samt selbst signiertem Zertifikat). Der private Schlüssel verlässt das Gerät nie und liegt im sicheren Speicher des Betriebssystems, soweit vorhanden. Der Fingerabdruck des öffentlichen Schlüssels ist die Geräteidentität.
+
+**Einmal-Schlüssel.** Für jede Kopplung erzeugt ein bereits gekoppeltes Gerät einen frischen Einmal-Schlüssel: gültig für genau eine Kopplung und wenige Minuten, danach verbraucht. Er wird angezeigt
+- als QR-Code mit Adresse(n) des Geräts, Fingerabdruck seines Schlüssels und dem Einmal-Geheimnis, oder
+- als Code zum Abtippen für Geräte ohne Kamera (Format siehe **Offen** unten).
+
+Der Einmal-Schlüssel dient nur der Kopplung. Die dauerhaften Geräteschlüssel werden nicht nach jeder Nutzung gewechselt: Ein Gerät, das einen Wechsel verpasst (offline), wäre sonst ausgesperrt. Frische Sitzungsschlüssel pro Verbindung liefert TLS ohnehin.
+
+**Ablauf.** Das neue Gerät verbindet sich, prüft den Fingerabdruck der Gegenstelle und beweist die Kenntnis des Einmal-Geheimnisses. Danach kennen beide Geräte gegenseitig ihre öffentlichen Schlüssel.
+
+**Beide Richtungen, alle Geräte.** Nach der Kopplung ist der Sync in beiden Richtungen eingerichtet, ohne zweiten Schritt auf dem anderen Gerät. Die Liste der gekoppelten Geräte wird selbst über eversync synchronisiert (reservierte Sammlung `_eversync`). Wer ein neues Gerät mit irgendeinem bereits gekoppelten Gerät koppelt, ist damit nach dem nächsten Sync mit allen gekoppelt. Ein Gerät zu entfernen wirkt genauso überall.
+
+**Verbindung.** Immer TLS, auch im Tailnet. So gibt es nur einen Weg, und das lokale WLAN ohne Tailscale ist gleich abgesichert. Umgesetzt (04.10.2026):
+- Der Client prüft den Server am Fingerabdruck aus der Kopplung (keine Zertifizierungsstelle).
+- Der Server prüft den Client nicht per Client-Zertifikat, weil `dart:io` unbekannte Client-Zertifikate schon beim Verbindungsaufbau abweist und die Liste vertrauter Zertifikate nicht im laufenden Betrieb ändern kann. Stattdessen signiert der Client eine frische Challenge des Servers mit seinem Geräteschlüssel und bekommt ein Sitzungs-Token (1 Stunde). Das kommt ohne Uhrzeit aus, verstellte Uhren stören also nicht. Bei jeder Anfrage prüft der Server, ob das Gerät noch in der Liste steht.
+
+**Ende-zu-Ende-Verschlüsselung (später, zunächst optional).** Pro Namensraum ein Datenschlüssel, der nach der Kopplung über die gesicherte Verbindung weitergegeben wird, nie im QR-Code. Verschlüsselt werden die `fields`; die Metadaten bleiben lesbar und werden mitgeschützt. Zunächst abschaltbar und erst Standard, wenn sie nachweislich stabil läuft. Was ein Gerät nicht entschlüsseln kann, wird wie alles Unbekannte aufbewahrt und weitergereicht.
+
+**Grenzen.** Ein entferntes Gerät behält, was es schon hatte. Jedes gekoppelte Gerät darf weitere Geräte koppeln (für eigene Geräte gewollt).
+
+**Code zum Abtippen (entschieden 03.10.2026):** 16 Zeichen in Vierergruppen (z. B. `K7Q2-9MXA-3HDP-R8TV`, Crockford-Base32 ohne Verwechsler). Er enthält einen Teil des Fingerabdrucks der Gegenstelle und das Einmal-Geheimnis und ist damit so sicher wie der QR-Code: Wer sich dazwischenschalten will, müsste in wenigen Minuten einen Schlüssel mit passendem Fingerabdruck erzeugen.
+
+**Gegenstelle finden:** Im lokalen WLAN machen sich gekoppelte und koppelbereite Geräte per mDNS/Bonjour bekannt; das neue Gerät findet die Gegenstelle damit auch beim abgetippten Code automatisch. Im Tailnet zusätzlich über den Tailscale-Gerätenamen. Gefundene Adressen werden zu den gekoppelten Geräten gespeichert und bei Änderung aktualisiert.
 
 ---
 
@@ -320,4 +348,6 @@ Auslöser: App-Start, eigene Änderung (kurz entprellt), WebSocket-Hinweis, Netz
 **Stand:**
 - Meilenstein 1 ist umgesetzt (`packages/eversync`).
 - Meilenstein 2 ist umgesetzt, einschließlich Geräten als Gegenstelle (`ReplicaPeer`, siehe **Mesh-Modus** in Abschnitt 6): `Relay` (Server-Logik ohne Socket, im Speicher), `SyncApi` (Routing ohne Socket), `InMemoryTransport`, `HttpTransport` (`package:eversync/http.dart`), `SyncClient` mit Cursor pro Gegenstelle, Neubefüllung bei neuer Server-ID, Sync-Status und Backoff. Dazu Uhrversatz, HLC-Begrenzung und Quarantäne wie in Abschnitt 7 beschrieben. Fehlerinjektion: verlorene Anfragen und Antworten, doppelte und vertauschte Zustellung, volle Platte (auch nur bei Daten-Transaktionen), Server-Neustart, Datenverlust am Server, verstellte Uhren; zusätzlich eigenschaftsbasiert.
+- Meilenstein 3 ist umgesetzt: `packages/eversync_sqlite` mit `SqliteStore` auf `package:sqlite3` (entschieden 03.10.2026: reines Dart statt `sqflite`, damit dasselbe Paket in Apps auf Android, Windows und Linux und später im Server läuft; 2.x, weil 3.x Dart ≥ 3.10 verlangt). WAL, `synchronous = FULL`, eine Transaktion pro Replica-Vorgang, Kennung und Schemaversion im Dateikopf. Getestet mit Vertragstests gegen beide Speicher, Gleichwertigkeit zu `MemoryStore` (eigenschaftsbasiert, mit Neustarts), voller Platte und echten Prozessabstürzen (Abbruch in der Transaktion, SIGKILL).
+- Geräte koppeln (Abschnitt 8) ist umgesetzt in `packages/eversync_device`: Identität, Server auf dem Gerät, Kopplung per QR-Code und Code, synchronisierte Geräteliste, Entfernen, Adress-Rangfolge. Es fehlen noch die Gerätesuche im WLAN (mDNS, braucht `eversync_flutter`) und die Ende-zu-Ende-Verschlüsselung.
 - Aus Abschnitt 6 noch nicht umgesetzt: gzip, Prüfsumme pro Stapel, `/v1/digest`, `/v1/live`, Blobs, Anmeldung. Die Auslöser (App-Start, entprellt nach Änderung, Netzwechsel) gehören zu `eversync_flutter`; `SyncClient.nextRetryDelay` liefert dafür das Backoff.

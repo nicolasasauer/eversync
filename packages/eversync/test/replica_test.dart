@@ -144,4 +144,35 @@ void main() {
       expect(await a.replica.snapshot(), before);
     });
   });
+
+  group('interne Sammlungen', () {
+    test('Geräteliste: setzen, lesen, löschen, synchronisieren', () async {
+      final a = await Device.create('a');
+      final b = await Device.create('b');
+      await a.replica.setInternal(devicesCollection, 'fp1', {'name': 'Handy'});
+      await a.replica.setInternal(devicesCollection, 'fp2', {'name': 'Laptop'});
+      await syncPair(a, b);
+      expect([
+        for (final d in await b.replica.listInternal(devicesCollection))
+          d.entity
+      ], [
+        'fp1',
+        'fp2'
+      ]);
+      b.clock.advance(const Duration(minutes: 1));
+      await b.replica.deleteInternal(devicesCollection, 'fp2');
+      await syncPair(a, b);
+      expect(await a.replica.getInternal(devicesCollection, 'fp2'), isNull);
+      expect((await a.replica.getInternal(devicesCollection, 'fp1'))!.values,
+          {'name': 'Handy'});
+      expect(await a.replica.snapshot(), await b.replica.snapshot());
+    });
+
+    test('nur reservierte Sammlungen', () async {
+      final a = await Device.create('a');
+      expect(() => a.replica.setInternal('sessions', 'x', {'a': 1}),
+          throwsArgumentError);
+      expect(() => a.replica.listInternal('_anders'), throwsArgumentError);
+    });
+  });
 }

@@ -1,0 +1,284 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:eversync/eversync.dart';
+
+import 'devices.dart';
+import 'identity.dart';
+import 'pairing.dart';
+
+/// Die Gegenstelle ist unter keiner Adresse erreichbar (oder keine passt
+/// zum erwarteten Fingerabdruck).
+final class PeerUnreachable implements Exception {
+  const PeerUnreachable(this.message);
+
+  final String message;
+
+  @override
+  String toString() => 'PeerUnreachable: $message';
+}
+
+/// Ein HTTPS-Aufruf an eine Gegenstelle, deren Zertifikat am Fingerabdruck
+/// erkannt wird (keine Zertifizierungsstelle). Probiert die Adressen der
+/// Reihe nach.
+final class _PinnedHttp {
+  _PinnedHttp(this._accept) {
+    _client = HttpClient(context: SecurityContext(withTrustedRoots: false))
+      ..connectionTimeout = const Duration(seconds: 5)
+      ..badCertificateCallback = (cert, host, port) {
+        final fp = DeviceIdentity.fingerprintOfDer(cert.der);
+        if (_accept(fp)) {
+          _lastFingerprint = fp;
+          return true;
+        }
+        return false;
+      };
+  }
+
+  final bool Function(String fingerprint) _accept;
+  static const Duration timeout = Duration(seconds: 15);
+  late final HttpClient _client;
+  String? _lastFingerprint;
+
+  /// Fingerabdruck der Gegenstelle bei der letzten erfolgreichen Verbindung.
+  String? get lastFingerprint => _lastFingerprint;
+
+  Future<(int, Map<String, Object?>)> send(
+    String address,
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Object? body,
+    String? token,
+  }) async {
+    final uri = Uri.parse('https://$address').replace(
+      path: path,
+      queryParameters: query,
+    );
+    final request = await _client.openUrl(method, uri).timeout(timeout);
+    if (token != null) {
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+    }
+    if (body != null) {
+      request.headers.contentType = ContentType.json;
+      request.write(jsonEncode(body));
+    }
+    final response = await request.close().timeout(timeout);
+    final text = await response.transform(utf8.decoder).join().timeout(timeout);
+    Object? decoded;
+    try {
+      decoded = jsonDecode(text);
+    } on FormatException {
+      decoded = null;
+    }
+    return (
+      response.statusCode,
+      decoded is Map<String, Object?> ? decoded : <String, Object?>{},
+    );
+  }
+
+  void close() => _client.close(force: true);
+
+  static bool isNetworkError(Object e) =>
+      e is SocketException ||
+      e is HandshakeException ||
+      e is TlsException ||
+      e is TimeoutException ||
+      e is HttpException;
+}
+
+/// Transport zu einem gekoppelten Gerät: TLS mit geprüftem Fingerabdruck,
+/// Anmeldung per signierter Challenge, Adressen nach letztem Erfolg.
+final class DeviceTransport implements SyncTransport {
+  DeviceTransport({
+    required this.identity,
+    required this.peerFingerprint,
+    required Future<List<String>> Function() addresses,
+    void Function(String address)? onReachable,
+  })  : _addresses = addresses,
+        _onReachable = onReachable {
+    _http = _PinnedHttp((fp) => fp == peerFingerprint);
+  }
+
+  final DeviceIdentity identity;
+  final String peerFingerprint;
+  final Future<List<String>> Function() _addresses;
+  final void Function(String address)? _onReachable;
+  late final _PinnedHttp _http;
+  String? _token;
+  String? _lastAddress;
+
+  @override
+  Future<Hello> hello() async =>
+      Hello.fromJson(await _call('GET', '/v1/hello'));
+
+  @override
+  Future<PushResult> push(List<Change> changes) async =>
+      PushResult.fromJson(await _call('POST', '/v1/changes', body: {
+        'changes': [for (final c in changes) c.toJson()]
+      }));
+
+  @override
+  Future<PullResult> pull({
+    required String app,
+    required int after,
+    int limit = maxBatchSize,
+  }) async =>
+      PullResult.fromJson(await _call('GET', '/v1/changes', query: {
+        'app': app,
+        'after': '$after',
+        'limit': '$limit',
+      }));
+
+  void close() => _http.close();
+
+  Future<Map<String, Object?>> _call(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Object? body,
+  }) async {
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final token = _token ??= await _login();
+      final (status, json) =
+          await _send(method, path, query: query, body: body, token: token);
+      if (status == 401) {
+        _token = null;
+        continue;
+      }
+      if (status < 200 || status >= 300) {
+        throw ProtocolException(status, json['error']?.toString() ?? 'Fehler');
+      }
+      return json;
+    }
+    throw const ProtocolException(401, 'Anmeldung abgelehnt');
+  }
+
+  Future<String> _login() async {
+    final (s1, challenge) = await _send('GET', '/v1/challenge');
+    final c = challenge['challenge'];
+    if (s1 != 200 || c is! String) {
+      throw ProtocolException(s1, 'keine Challenge');
+    }
+    final (s2, session) = await _send('POST', '/v1/session', body: {
+      'device': identity.fingerprint,
+      'challenge': c,
+      'signature': identity.sign(sessionMessage(peerFingerprint, c)),
+    });
+    final token = session['token'];
+    if (s2 != 200 || token is! String) {
+      throw ProtocolException(
+          s2, session['error']?.toString() ?? 'Anmeldung abgelehnt');
+    }
+    return token;
+  }
+
+  /// Probiert die zuletzt erfolgreiche Adresse zuerst, dann die übrigen.
+  Future<(int, Map<String, Object?>)> _send(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Object? body,
+    String? token,
+  }) async {
+    final known = await _addresses();
+    final ordered = [
+      if (_lastAddress != null) _lastAddress!,
+      ...known.where((a) => a != _lastAddress),
+    ];
+    if (ordered.isEmpty) throw const PeerUnreachable('keine Adresse bekannt');
+    Object? lastError;
+    for (final address in ordered) {
+      try {
+        final result = await _http.send(address, method, path,
+            query: query, body: body, token: token);
+        if (_lastAddress != address) {
+          _lastAddress = address;
+          _onReachable?.call(address);
+        }
+        return result;
+      } catch (e) {
+        if (!_PinnedHttp.isNetworkError(e)) rethrow;
+        lastError = e;
+      }
+    }
+    throw PeerUnreachable('$peerFingerprint: $lastError');
+  }
+}
+
+/// Ergebnis einer Kopplung aus Sicht des neuen Geräts.
+final class PairingResult {
+  const PairingResult(this.inviter, this.address);
+
+  /// Das einladende Gerät (mit geprüftem Fingerabdruck).
+  final DeviceRecord inviter;
+
+  /// Die Adresse, unter der es erreicht wurde.
+  final String address;
+}
+
+/// Koppelt dieses Gerät mit dem einladenden. Probiert alle Adressen des
+/// Ziels; nur ein Gerät, dessen Fingerabdruck zum QR-Code bzw. Code passt,
+/// bekommt die Anfrage überhaupt zu sehen.
+Future<PairingResult> pairWith({
+  required PairingTarget target,
+  required DeviceIdentity identity,
+  required DeviceRecord own,
+  required String app,
+}) async {
+  if (target.app != null && target.app != app) {
+    throw ArgumentError.value(
+        target.app, 'target', 'Einladung gilt für einen anderen Namensraum');
+  }
+  if (target.addresses.isEmpty) {
+    throw const PeerUnreachable('keine Adresse für die Kopplung');
+  }
+  final http = _PinnedHttp(target.matches);
+  try {
+    Object? lastError;
+    for (final address in target.addresses) {
+      try {
+        // Erst verbinden, um den vollständigen Fingerabdruck zu erfahren
+        // (beim Code ist nur der Anfang bekannt). Der Beweis wird daran
+        // gebunden.
+        final (probe, _) = await http.send(address, 'GET', '/v1/challenge');
+        final inviterFp = http.lastFingerprint;
+        if (probe != 200 || inviterFp == null) continue;
+        final proof = pairingProof(
+          secret: target.secret,
+          inviterFingerprint: inviterFp,
+          joinerFingerprint: identity.fingerprint,
+          app: app,
+        );
+        final (status, json) =
+            await http.send(address, 'POST', '/v1/pair', body: {
+          'app': app,
+          'joiner': own.toJson(),
+          'proof': base64Encode(proof),
+          'signature': identity.sign(proof),
+        });
+        if (status != 200) {
+          throw ProtocolException(
+              status, json['error']?.toString() ?? 'Kopplung abgelehnt');
+        }
+        final inviterJson = json['inviter'];
+        if (inviterJson is! Map<String, Object?>) {
+          throw const ProtocolException(200, 'Antwort ohne Gerät');
+        }
+        final inviter = DeviceRecord.fromJson(inviterJson);
+        if (inviter.fingerprint != inviterFp) {
+          throw const ProtocolException(
+              200, 'Gerät passt nicht zur Verbindung');
+        }
+        return PairingResult(inviter, address);
+      } catch (e) {
+        if (!_PinnedHttp.isNetworkError(e)) rethrow;
+        lastError = e;
+      }
+    }
+    throw PeerUnreachable('Gegenstelle nicht erreichbar: $lastError');
+  } finally {
+    http.close();
+  }
+}

@@ -1,0 +1,21 @@
+name: eversync_sqlite
+description: >-
+  Dauerhafter SQLite-Speicher für eversync (WAL, Transaktionen, Outbox).
+  Reines Dart über package:sqlite3; läuft auf Android, iOS, Windows, macOS,
+  Linux und auf dem Server.
+version: 0.1.0-dev
+repository: https://github.com/nicolasasauer/eversync
+publish_to: none
+
+environment:
+  sdk: ^3.5.0
+
+dependencies:
+  eversync:
+    path: ../eversync
+  # 3.x verlangt Dart >= 3.10; bis die Mindestversion steigt, bleibt es bei 2.x.
+  sqlite3: ^2.6.0
+
+dev_dependencies:
+  lints: '>=4.0.0 <7.0.0'
+  test: ^1.25.0

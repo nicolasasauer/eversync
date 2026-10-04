@@ -1,0 +1,29 @@
+/// Geräte als Gegenstelle für eversync: Server auf dem Gerät (TLS mit
+/// geprüften Fingerabdrücken), Kopplung per QR-Code oder Code zum Abtippen,
+/// synchronisierte Geräteliste.
+///
+/// ```dart
+/// final mesh = await DeviceMesh.start(
+///     replica: replica, identity: identity, name: 'Laptop');
+/// // Gerät A:
+/// final invitation = await mesh.invite(); // invitation.uri als QR-Code
+/// // Gerät B:
+/// await mesh.pair(PairingTarget.fromUri(gescannt));
+/// // danach regelmäßig auf allen Geräten:
+/// await mesh.syncAll();
+/// ```
+library;
+
+export 'src/client.dart'
+    show DeviceTransport, PairingResult, PeerUnreachable, pairWith;
+export 'src/devices.dart' show DeviceRecord, readDevice, readDevices;
+export 'src/identity.dart' show DeviceIdentity;
+export 'src/mesh.dart' show DeviceMesh, localAddresses;
+export 'src/pairing.dart'
+    show
+        PairingInvitation,
+        PairingTarget,
+        codeFingerprintChars,
+        maxPairingAttempts,
+        secretChars;
+export 'src/server.dart' show DeviceServer;

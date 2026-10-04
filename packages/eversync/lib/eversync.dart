@@ -34,7 +34,9 @@ export 'src/replica.dart'
         QuarantineEntry,
         ReceiveResult,
         Replica,
-        internalCollection;
+        devicesCollection,
+        internalCollection,
+        internalRecordCollections;
 export 'src/schema.dart'
     show Collection, CollectionKind, Field, FieldRule, SyncSchema;
 export 'src/store.dart' show MemoryStore, StoreTransaction, SyncStore;
