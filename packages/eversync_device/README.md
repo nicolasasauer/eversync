@@ -67,6 +67,7 @@ dart test
 
 - `test/identity_test.dart`: Schlüssel, Signaturen, Fingerabdruck, Codes und
   QR-Inhalt
+- `test/user_journey_test.dart`: Abläufe aus Nutzersicht: zwei Geräte direkt verbinden, über das Relay verbinden, von direkt zum Relay wechseln (ohne Verlust, ohne doppeltes Hochladen)
 - `test/mesh_test.dart`: über echtes TLS (Loopback): Kopplung per QR-Code und
   Code, beide Richtungen, drittes Gerät über ein anderes, Einladung nur
   einmal, Ablauf, Fehlversuche, falscher Namensraum, Angreifer dazwischen,

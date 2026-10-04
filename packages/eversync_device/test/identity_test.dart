@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:basic_utils/basic_utils.dart' show X509Utils;
 import 'package:eversync_device/eversync_device.dart';
 import 'package:eversync_device/src/base32.dart';
 import 'package:test/test.dart';
@@ -14,6 +15,14 @@ void main() {
       expect(a.fingerprint, matches(RegExp(r'^[0-9A-HJKMNP-TV-Z]{52}$')));
       expect(a.fingerprint, isNot(b.fingerprint));
       expect(DeviceIdentity.fingerprintOfPem(a.certificatePem), a.fingerprint);
+    });
+
+    test('Zertifikat ist gültig (nicht vor Ausstellung abgelaufen)', () {
+      final data =
+          X509Utils.x509CertificateFromPem(identityFor('a').certificatePem);
+      final validity = data.tbsCertificate!.validity;
+      expect(validity.notAfter.isAfter(validity.notBefore), isTrue);
+      expect(validity.notAfter.isAfter(DateTime.now()), isTrue);
     });
 
     test('Signieren und Prüfen', () {

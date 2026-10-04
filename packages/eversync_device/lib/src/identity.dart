@@ -26,10 +26,12 @@ final class DeviceIdentity {
     final publicKey = pair.publicKey as ECPublicKey;
     final csr = X509Utils.generateEccCsrPem(
         {'CN': _sanitize(name)}, privateKey, publicKey);
-    // Gültigkeit spielt keine Rolle (es zählt der Fingerabdruck), aber
-    // TLS-Bibliotheken mögen abgelaufene Zertifikate nicht.
-    final cert =
-        X509Utils.generateSelfSignedCertificate(privateKey, csr, 36500);
+    // Gültigkeit spielt keine Rolle (es zählt der Fingerabdruck), sie soll
+    // aber stimmig sein. Höchstens bis 2049: Danach kann das Zeitformat im
+    // Zertifikat (UTCTime) das Jahr nicht mehr darstellen, und es läuft über.
+    final days = DateTime.utc(2049, 12, 31).difference(DateTime.now()).inDays;
+    final cert = X509Utils.generateSelfSignedCertificate(
+        privateKey, csr, days.clamp(1, 20 * 365));
     return DeviceIdentity._(
         cert, CryptoUtils.encodeEcPrivateKeyToPem(privateKey), privateKey);
   }

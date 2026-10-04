@@ -304,6 +304,33 @@ Der Einmal-Schlüssel dient nur der Kopplung. Die dauerhaften Geräteschlüssel 
 
 **Gegenstelle finden:** Im lokalen WLAN machen sich gekoppelte und koppelbereite Geräte per mDNS/Bonjour bekannt; das neue Gerät findet die Gegenstelle damit auch beim abgetippten Code automatisch. Im Tailnet zusätzlich über den Tailscale-Gerätenamen. Gefundene Adressen werden zu den gekoppelten Geräten gespeichert und bei Änderung aktualisiert.
 
+### Nutzerabläufe (durchgespielt 04.10.2026)
+
+Als Tests in `packages/eversync_device/test/user_journey_test.dart`.
+
+**Ablauf 1: zwei Geräte direkt verbinden.** Beide Geräte laufen zunächst allein (lokaler Modus). Laptop: „Gerät hinzufügen“ zeigt QR-Code und Code. Handy scannt, die Kopplung synchronisiert sofort, beide haben die Daten beider Geräte. Auf dem Laptop ist nichts weiter einzurichten. Offline geänderte Daten werden beim nächsten Sync feldweise zusammengeführt. *Funktioniert.*
+
+**Ablauf 2: zwei Geräte über das Relay.** Auf jedem Gerät die Adresse des Relays eintragen, danach synchronisieren alle über den Pi. *Funktioniert, aber:* Das Relay prüft noch niemanden (Meilenstein 4), und das Relay muss heute auf jedem Gerät einzeln eingetragen werden.
+
+**Ablauf 3: von direkt zum Relay wechseln.** Sobald ein Gerät das Relay kennt, lädt es alles hoch, auch die Änderungen der anderen Geräte, die es direkt bekommen hat (Outbox). Die Stempel des Relays erreichen die übrigen Geräte auch auf dem direkten Weg. Danach kann der direkte Sync abgeschaltet oder parallel weiterbenutzt werden, ohne Verlust und ohne doppeltes Hochladen. *Funktioniert.*
+
+**Lücken, die dabei sichtbar wurden:**
+- **Relay in der Geräteliste.** Vorschlag: Das Relay wird wie ein Gerät gekoppelt (QR-Code oder Code, angezeigt von `eversync-server` auf der Konsole oder einer kleinen Webseite) und steht mit Rolle `relay` in der synchronisierten Geräteliste. Dann ist es auf einem Gerät eingetragen und gilt für alle, und das Relay kann Anfragen mit derselben Challenge-Anmeldung prüfen. Die Geräteliste ist für das Relay ohnehin nur eine Sammlung von Änderungen; es braucht dafür keine App-Logik. Entfernte Geräte verlieren damit auch beim Relay sofort den Zugang. **Offen:** Ob das die Anmeldung mit Benutzername und Passwort aus Abschnitt 9 (studiplan) ersetzt oder ergänzt, etwa für die Web-App.
+- **Code ohne QR-Code.** Er enthält weder Adresse noch Namensraum. Das neue Gerät muss das Konto vorher wählen, und die Adresse kommt aus der Suche im WLAN (mDNS, `eversync_flutter`) oder von Hand.
+- **Sync-Anlässe.** Heute ruft die App `syncAll()` bzw. `sync()` selbst auf. Es fehlt der Planer (siehe unten).
+- **Benachrichtigung der Oberfläche.** Die `Replica` meldet noch nicht, wenn empfangene Änderungen den Zustand verändert haben. Ohne das kann die App neue Daten nicht von selbst anzeigen.
+
+### Sync-Anlässe und Hintergrund-Sync (Vorschlag)
+
+Aufteilung:
+- **`eversync` (reines Dart):** ein `SyncScheduler` für alle Gegenstellen (Relay und Geräte). Anlässe: App-Start, kurz nach einer eigenen Änderung (entprellt, z. B. 2 s), regelmäßig während die App offen ist (z. B. alle 5 min), auf Anforderung; nach Fehlern Backoff. Dazu ein Änderungs-Stream der `Replica` (welche Sammlungen und Datensätze sich geändert haben), damit die Oberfläche sich selbst aktualisiert.
+- **`eversync_flutter`:** Lebenszyklus (beim Zurückkehren in die App sofort syncen, im Hintergrund Timer stoppen), Netzwechsel, Hintergrund-Sync. Android über WorkManager (frühestens alle 15 min, nur mit Netz, nicht bei niedrigem Akku), iOS über `BGAppRefreshTask` (vom System bestimmt), Desktop solange die App läuft. Im Hintergrund ist das Gerät nur Client: Ein Handy kann den Laptop oder das Relay abfragen, aber nicht selbst als Server erreichbar bleiben (dafür bräuchte es einen Vordergrunddienst).
+- **App:** Einstellungen (Intervall, nur im WLAN, Hintergrund-Sync an/aus) und die Anzeige. Beim Start zeigt die App sofort die lokalen Daten (offline-first, nie auf das Netz warten), startet im Hintergrund einen Sync und aktualisiert die Anzeige über den Änderungs-Stream, sobald etwas Neues da ist. Der Sync-Status (`SyncStatus`) liefert „wird aktualisiert“, „aktualisiert vor x min“ oder „offline“.
+
+Standardwerte (anpassbar): Vordergrund alle 5 min und 2 s nach jeder Änderung; Hintergrund alle 30 min, nur mit Netz, nicht bei niedrigem Akku.
+
+**Offen:** ob Hintergrund-Sync auch im reinen Mesh-Modus angeboten wird (siehe ERKENNTNISSE-FOCUS-FLOW, Abschnitt 5). Technisch geht es, solange ein anderes Gerät als Server erreichbar ist, etwa der Laptop.
+
 ---
 
 ## 9. Migration der Apps

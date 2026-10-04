@@ -259,11 +259,9 @@ final class DeviceServer {
       return (403, {'error': 'Kopplung abgelehnt'});
     }
     _invitations.remove(match);
-    await replica.setInternal(
-        devicesCollection, joiner.fingerprint, joiner.toFields());
+    await writeDeviceIfChanged(replica, joiner);
     final own = await _ownRecord();
-    await replica.setInternal(
-        devicesCollection, own.fingerprint, own.toFields());
+    await writeDeviceIfChanged(replica, own);
     return (200, {'inviter': own.toJson()});
   }
 

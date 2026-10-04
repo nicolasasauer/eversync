@@ -92,3 +92,15 @@ DeviceRecord? _tryParse(EntityState state) {
     return null;
   }
 }
+
+/// Schreibt einen Geräteeintrag nur, wenn er fehlt oder sich unterscheidet.
+/// So entstehen keine überflüssigen Änderungen in der Geräteliste.
+Future<void> writeDeviceIfChanged(Replica replica, DeviceRecord record) async {
+  final current = await readDevice(replica, record.fingerprint);
+  if (current != null &&
+      canonicalJson(current.toJson()) == canonicalJson(record.toJson())) {
+    return;
+  }
+  await replica.setInternal(
+      devicesCollection, record.fingerprint, record.toFields());
+}
