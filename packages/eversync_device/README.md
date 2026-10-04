@@ -44,7 +44,9 @@ showText(invitation.code);
 await mesh.pair(PairingTarget.fromUri(Uri.parse(scanned)));
 await mesh.pair(PairingTarget.fromCode(typed, addresses: discovered));
 
-// danach regelmäßig auf allen Geräten
+// danach auf allen Geräten: automatisch über den Sync-Planer …
+final scheduler = SyncScheduler(replica: replica, jobs: [mesh.job])..start();
+// … oder von Hand
 await mesh.syncAll();
 ```
 
@@ -72,4 +74,5 @@ dart test
   Code, beide Richtungen, drittes Gerät über ein anderes, Einladung nur
   einmal, Ablauf, Fehlversuche, falscher Namensraum, Angreifer dazwischen,
   ungekoppelte und gefälschte Geräte, Entfernen, Sitzungsablauf,
-  Adress-Rangfolge, Offline, geänderte Adressen
+  Adress-Rangfolge, Offline, geänderte Adressen, Sync-Planer mit
+  `mesh.job`

@@ -13,7 +13,7 @@ Robuste, offline-first Synchronisierung für eigene Flutter/Dart-Apps – über 
 
 | Paket | Inhalt | Stand |
 |---|---|---|
-| [`packages/eversync`](packages/eversync) | Kern (reines Dart, ohne Netzwerkzwang): Datenmodell, HLC, Zusammenführung, Quarantäne, Protokoll, Relay-Logik, Sync-Client, Geräte als Gegenstelle | Meilensteine 1–2 |
+| [`packages/eversync`](packages/eversync) | Kern (reines Dart, ohne Netzwerkzwang): Datenmodell, HLC, Zusammenführung, Quarantäne, Protokoll, Relay-Logik, Sync-Client, Geräte als Gegenstelle, Sync-Planer, Änderungs-Stream | Meilensteine 1–2 |
 | [`packages/eversync_sqlite`](packages/eversync_sqlite) | dauerhafter Speicher auf SQLite (Android, iOS, Windows, macOS, Linux, Server) | Meilenstein 3 |
 | [`packages/eversync_device`](packages/eversync_device) | Server auf dem Gerät, Kopplung per QR-Code/Code, synchronisierte Geräteliste | in Arbeit |
 | `packages/eversync_flutter` | Lebenszyklus, Hintergrund-Sync, Gerätesuche im WLAN, QR-Code | geplant |
@@ -41,7 +41,11 @@ await replica.set('lectures', 'l1', {'name': 'Analysis', 'ects': 9});
 final mesh = await DeviceMesh.start(replica: replica, identity: identity, name: 'Laptop');
 final invitation = await mesh.invite();   // als QR-Code oder Code anzeigen
 // auf dem anderen Gerät: await mesh.pair(PairingTarget.fromUri(gescannt));
-await mesh.syncAll();
+
+// Automatisch synchronisieren: beim Start, kurz nach Änderungen, alle 5 min
+final scheduler = SyncScheduler(replica: replica, jobs: [mesh.job])..start();
+// Anzeige aktualisieren, wenn sich etwas geändert hat
+replica.updates.where((u) => u.affects('lectures')).listen((_) => reload());
 ```
 
 Die READMEs der Pakete beschreiben die Einzelheiten und Tests.

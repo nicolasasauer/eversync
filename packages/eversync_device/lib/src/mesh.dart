@@ -140,6 +140,11 @@ final class DeviceMesh {
     return reports;
   }
 
+  /// Auftrag für den [SyncScheduler]: eine Runde mit allen gekoppelten
+  /// Geräten. Erfolgreich, wenn jedes erreicht wurde; ist eines länger aus,
+  /// greift die wachsende Pause des Planers (höchstens bis zum Intervall).
+  SyncJob get job => () async => (await syncAll()).values.every((r) => r.ok);
+
   /// Sync-Status je gekoppeltem Gerät (nur für bereits versuchte).
   Map<String, SyncStatus> get statuses => {
         for (final e in _clients.entries) e.key: e.value.$1.status,

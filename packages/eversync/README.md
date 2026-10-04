@@ -19,6 +19,10 @@ Netzwerk; der HTTP-Transport liegt getrennt in `package:eversync/http.dart`.
 - `SyncTransport`: `InMemoryTransport` (ohne Netzwerk) und `HttpTransport` (`package:eversync/http.dart`)
 - `SyncClient`: Runde aus hello (Rolle, Uhrversatz, Kennung der Gegenstelle), Push, Pull ab Cursor; ein Client pro Gegenstelle; `SyncStatus` für die Oberfläche; `Backoff`
 
+**In der App**
+- `Replica.updates`: Änderungs-Stream. Eine `ReplicaUpdate` pro festgeschriebener Transaktion, die den sichtbaren Zustand verändert hat (`affects('sessions')`, `entitiesIn(...)`, `remote`, `rebuilt`). Die Oberfläche hört darauf und lädt neu.
+- `SyncScheduler`: entscheidet, wann synchronisiert wird. Beim Start, 2 s nach eigenen Änderungen (entprellt), alle 5 min im Vordergrund, nach Fehlern mit wachsender Pause; nie zwei Runden gleichzeitig. `pause()`/`resume()` für den Lebenszyklus, `syncNow()` für „Jetzt synchronisieren“, `runOnce()` für den Hintergrund-Sync. Alle Zeiten über `SyncSchedule` anpassbar.
+
 ```dart
 // Vollständig in example/main.dart
 final relay = Relay();
@@ -30,6 +34,11 @@ final sync = SyncClient(
 await phone.set('sessions', 's1', {'subject': 'Mathe'});
 await sync.sync();
 print(sync.status); // SyncStatus(synced, pending: 0, ...)
+
+// In der App: automatisch synchronisieren und die Anzeige aktualisieren
+final scheduler = SyncScheduler(replica: phone, jobs: [SyncScheduler.client(sync)])
+  ..start();
+phone.updates.where((u) => u.affects('sessions')).listen((_) => reload());
 ```
 
 ## Tests
@@ -46,3 +55,5 @@ EVERSYNC_PROPERTY_SEED=123 dart test test/sync_property_test.dart
 - `test/sync_property_test.dart`: zufällige Sync-Runden mit Relay und Mesh, mit Fehlern, verstellten Uhren und Quarantäne-Entscheidungen gegen ein Referenzmodell
 - `test/peer_test.dart`: Geräte als Gegenstelle, Weiterreichen, gemischt mit dem Relay, Fehlerinjektion im Mesh
 - `test/http_test.dart`: dasselbe Protokoll über echtes HTTP (Loopback)
+- `test/updates_test.dart`: Änderungs-Stream (eigene und empfangene Änderungen, Duplikate, verlierende Änderungen, Rollback, Neuaufbau, Quarantäne)
+- `test/scheduler_test.dart`: Sync-Planer mit simulierter Zeit (`fake_async`): Entprellen, Intervall, wachsende Pause nach Fehlern, keine parallelen Runden, Pause/Fortsetzen, Hintergrund-Runde

@@ -141,15 +141,19 @@ EntityState _mergeSet(EntityState s, Change c) {
   final stamp = c.stamp;
   final deleted = s.deleted;
   final fields = Map.of(s.fields);
+  var changed = false;
   if (deleted == null || stamp > deleted) {
     for (final e in c.fields.entries) {
       final existing = fields[e.key];
       if (existing == null || stamp > existing.stamp) {
         fields[e.key] = FieldValue(e.value, stamp);
+        changed = true;
       }
     }
   }
   final lastWrite = s.lastWrite;
+  // Nichts gewonnen: derselbe Zustand, damit niemand eine Änderung meldet.
+  if (!changed && lastWrite != null && !(stamp > lastWrite)) return s;
   return EntityState(
     collection: s.collection,
     entity: s.entity,
