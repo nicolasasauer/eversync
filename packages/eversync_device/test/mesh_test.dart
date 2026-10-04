@@ -191,6 +191,7 @@ void main() {
       final transport = DeviceTransport(
         identity: stranger,
         peerFingerprint: a.fingerprint,
+        app: a.replica.schema.app,
         addresses: () async => ['127.0.0.1:${a.port}'],
       );
       addTearDown(transport.close);
@@ -207,6 +208,27 @@ void main() {
       expect(response.statusCode, 401);
     });
 
+    test('Anmeldung nur für den Namensraum des Geräts', () async {
+      final a = await node('laptop');
+      final b = await node('handy');
+      await pairViaQr(a, b);
+      Future<int> login(String app) async {
+        final (_, ch) = await _raw(a.port, 'GET', '/v1/challenge');
+        final challenge = ch['challenge']! as String;
+        final (status, _) = await _raw(a.port, 'POST', '/v1/session', {
+          'device': b.fingerprint,
+          'app': app,
+          'challenge': challenge,
+          'signature': b.mesh.identity.sign(
+              utf8.encode('eversync-session-v1|${a.fingerprint}|$challenge')),
+        });
+        return status;
+      }
+
+      expect(await login('anderer/namensraum'), 401);
+      expect(await login(a.replica.schema.app), 200);
+    });
+
     test('fremde Signatur bei der Anmeldung wird abgelehnt', () async {
       final a = await node('laptop');
       final b = await node('handy');
@@ -216,6 +238,7 @@ void main() {
       final challenge = ch['challenge']! as String;
       final (status, _) = await _raw(a.port, 'POST', '/v1/session', {
         'device': b.fingerprint,
+        'app': a.replica.schema.app,
         'challenge': challenge,
         'signature': identityFor('angreifer').sign(
             utf8.encode('eversync-session-v1|${a.fingerprint}|$challenge')),
@@ -224,6 +247,7 @@ void main() {
       // Eine Challenge gilt nur einmal, auch mit echter Signatur.
       final (again, _) = await _raw(a.port, 'POST', '/v1/session', {
         'device': b.fingerprint,
+        'app': a.replica.schema.app,
         'challenge': challenge,
         'signature': b.mesh.identity.sign(
             utf8.encode('eversync-session-v1|${a.fingerprint}|$challenge')),

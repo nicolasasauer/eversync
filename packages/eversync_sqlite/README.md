@@ -13,6 +13,9 @@ Dauerhafter Speicher für eversync auf SQLite, reines Dart über
   abgelehnt, ältere beim Öffnen migriert.
 - Eine Datei pro `Replica` (also pro App bzw. Konto, z. B.
   `studiplan/<konto>`).
+- `SqliteRelayStore`: Datenhaltung des Relays (`eversync-server`), ein
+  Protokoll aller Namensräume mit lückenloser `seq`, ein Push-Stapel pro
+  Transaktion. Eigene Dateikennung, wird nie mit einer Kopie verwechselt.
 
 ```dart
 import 'package:eversync/eversync.dart';
@@ -52,6 +55,11 @@ EVERSYNC_PROPERTY_RUNS=1000 dart test test/equivalence_property_test.dart
 - `test/equivalence_property_test.dart`: zufällige Abläufe parallel auf
   `MemoryStore` und `SqliteStore` mit Neustarts zwischendurch, danach
   identischer Zustand, Protokoll, Outbox, Quarantäne und Uhr
+- `test/relay_store_test.dart`: Vertrag der Relay-Datenhaltung gegen
+  `RelayStorage` und `SqliteRelayStore`, Neustart, Fehler beim
+  Festschreiben, fremde Dateien; eigenschaftsbasiert: das Relay auf SQLite
+  antwortet auf zufällige Push- und Pull-Folgen (mit Neustarts) genau wie im
+  Speicher
 - `test/crash_test.dart`: echter Prozess, der mitten in einer Transaktion
   beendet bzw. mit SIGKILL abgeschossen wird; danach ist die Datei
   unversehrt und enthält alles Bestätigte

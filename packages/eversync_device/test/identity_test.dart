@@ -115,12 +115,49 @@ void main() {
         'https://example.org/pair',
         'eversync://pair?v=2&app=x&fp=AAA&s=AAAAAA',
         'eversync://pair?v=1&app=x&fp=AAA&s=AAAAAA',
-        'eversync://pair?v=1&fp=${identityFor('a').fingerprint}&s=AAAAAA',
+        'eversync://pair?v=1&app=&fp=${identityFor('a').fingerprint}&s=AAAAAA',
       ]) {
         expect(
             () => PairingTarget.fromUri(Uri.parse(text)), throwsFormatException,
             reason: text);
       }
     });
+
+    test('Einladung des Relays: ohne Namensraum, das Gerät wählt', () {
+      final relay = identityFor('relay');
+      final invitation = PairingInvitation(
+        fingerprint: relay.fingerprint,
+        secret: 'K7Q2MX',
+        addresses: ['pi-tailnet.example:8443', 'pi-heim.example:8443'],
+        name: 'Pi',
+        expiresAt: 0,
+      );
+      expect(invitation.uri.queryParameters.containsKey('app'), isFalse);
+      final target = PairingTarget.fromUri(invitation.uri);
+      expect(target.app, isNull);
+      expect(target.addresses,
+          ['pi-tailnet.example:8443', 'pi-heim.example:8443']);
+      expect(target.matches(relay.fingerprint), isTrue);
+    });
+  });
+
+  test('Rolle im Geräteeintrag: Gerät wird nicht gespeichert, Relay schon', () {
+    final id = identityFor('pi');
+    final device = DeviceRecord(
+        fingerprint: id.fingerprint,
+        certificatePem: id.certificatePem,
+        deviceId: 'pi',
+        name: 'Pi');
+    expect(device.toFields().containsKey('role'), isFalse);
+    expect(device.isRelay, isFalse);
+    final relay =
+        DeviceRecord.fromJson({...device.toJson(), 'role': relayRole});
+    expect(relay.isRelay, isTrue);
+    expect(relay.toFields()['role'], relayRole);
+    // Unbekannte Rollen bleiben erhalten.
+    expect(DeviceRecord.fromJson({...device.toJson(), 'role': 'neu'}).toJson(),
+        {...device.toJson(), 'role': 'neu'});
+    expect(() => DeviceRecord.fromJson({...device.toJson(), 'role': 1}),
+        throwsFormatException);
   });
 }

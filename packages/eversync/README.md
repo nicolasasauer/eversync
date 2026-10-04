@@ -13,7 +13,7 @@ Netzwerk; der HTTP-Transport liegt getrennt in `package:eversync/http.dart`.
 - `SyncStore`, `MemoryStore`: Speicher-Schnittstelle mit Transaktionen, In-Memory-Implementierung
 
 **Protokoll**
-- `Relay`: Server-Logik ohne Socket (speichert, vergibt `seq`, stempelt), kennt keine App-Logik
+- `Relay`: Server-Logik ohne Socket (speichert, vergibt `seq`, stempelt, ein Push-Stapel pro Transaktion), kennt keine App-Logik. Datenhaltung über `RelayStore`: `RelayStorage` im Speicher, `SqliteRelayStore` in `eversync_sqlite`
 - `ReplicaPeer`: ein Gerät als Gegenstelle (Mesh), dieselbe API wie das Relay
 - `SyncApi`: Routing `GET /v1/hello`, `POST /v1/changes`, `GET /v1/changes` ohne Socket, auf einem `SyncBackend` (Relay oder Gerät)
 - `SyncTransport`: `InMemoryTransport` (ohne Netzwerk) und `HttpTransport` (`package:eversync/http.dart`)
@@ -55,5 +55,6 @@ EVERSYNC_PROPERTY_SEED=123 dart test test/sync_property_test.dart
 - `test/sync_property_test.dart`: zufällige Sync-Runden mit Relay und Mesh, mit Fehlern, verstellten Uhren und Quarantäne-Entscheidungen gegen ein Referenzmodell
 - `test/peer_test.dart`: Geräte als Gegenstelle, Weiterreichen, gemischt mit dem Relay, Fehlerinjektion im Mesh
 - `test/http_test.dart`: dasselbe Protokoll über echtes HTTP (Loopback)
+- `test/relay_test.dart`: Relay-Stapel ganz oder gar nicht, Duplikate im Stapel, `onAccepted`, Pull über fremde Namensräume
 - `test/updates_test.dart`: Änderungs-Stream (eigene und empfangene Änderungen, Duplikate, verlierende Änderungen, Rollback, Neuaufbau, Quarantäne)
 - `test/scheduler_test.dart`: Sync-Planer mit simulierter Zeit (`fake_async`): Entprellen, Intervall, wachsende Pause nach Fehlern, keine parallelen Runden, Pause/Fortsetzen, Hintergrund-Runde

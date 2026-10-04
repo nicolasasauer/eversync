@@ -1,0 +1,33 @@
+name: eversync_server
+description: >-
+  Relay für eversync (eversync-server): speichert und verteilt Änderungen
+  aller Apps, kennt keine App-Logik. Kopplung wie ein Gerät, Weboberfläche
+  mit Admin-Passwort.
+version: 0.1.0-dev
+repository: https://github.com/nicolasasauer/eversync
+publish_to: none
+
+environment:
+  sdk: ^3.5.0
+
+executables:
+  eversync-server: eversync_server
+
+dependencies:
+  args: ^2.5.0
+  eversync:
+    path: ../packages/eversync
+  eversync_device:
+    path: ../packages/eversync_device
+  eversync_sqlite:
+    path: ../packages/eversync_sqlite
+  # PBKDF2 für das Admin-Passwort.
+  pointycastle: ^4.0.0
+  # QR-Code der Einladung (als SVG in der Weboberfläche).
+  qr: ^3.0.2
+  # Nur um unter Linux auch libsqlite3.so.0 zu laden (siehe cli.dart).
+  sqlite3: ^2.6.0
+
+dev_dependencies:
+  lints: '>=4.0.0 <7.0.0'
+  test: ^1.25.0

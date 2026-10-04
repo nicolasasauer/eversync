@@ -27,7 +27,7 @@ export 'src/protocol.dart'
         SyncBackend,
         maxBatchSize,
         protocolVersion;
-export 'src/relay.dart' show Relay, RelayStorage;
+export 'src/relay.dart' show Relay, RelayStorage, RelayStore, RelayTransaction;
 export 'src/replica.dart'
     show
         QuarantineDecision,

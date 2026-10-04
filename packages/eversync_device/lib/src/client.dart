@@ -52,6 +52,27 @@ final class _PinnedHttp {
     Object? body,
     String? token,
   }) async {
+    try {
+      return await _sendOnce(address, method, path,
+          query: query, body: body, token: token);
+    } on HttpException {
+      // Meist eine gehaltene Verbindung, die die Gegenstelle inzwischen
+      // geschlossen hat (z. B. nach einem Neustart). Einmal mit frischer
+      // Verbindung wiederholen. Sync-Anfragen sind idempotent; eine schon
+      // angekommene Kopplung würde beim zweiten Mal nur abgelehnt.
+      return _sendOnce(address, method, path,
+          query: query, body: body, token: token);
+    }
+  }
+
+  Future<(int, Map<String, Object?>)> _sendOnce(
+    String address,
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Object? body,
+    String? token,
+  }) async {
     final uri = Uri.parse('https://$address').replace(
       path: path,
       queryParameters: query,
@@ -94,6 +115,7 @@ final class DeviceTransport implements SyncTransport {
   DeviceTransport({
     required this.identity,
     required this.peerFingerprint,
+    required this.app,
     required Future<List<String>> Function() addresses,
     void Function(String address)? onReachable,
   })  : _addresses = addresses,
@@ -103,6 +125,9 @@ final class DeviceTransport implements SyncTransport {
 
   final DeviceIdentity identity;
   final String peerFingerprint;
+
+  /// Namensraum, für den sich dieses Gerät anmeldet.
+  final String app;
   final Future<List<String>> Function() _addresses;
   final void Function(String address)? _onReachable;
   late final _PinnedHttp _http;
@@ -163,6 +188,7 @@ final class DeviceTransport implements SyncTransport {
     }
     final (s2, session) = await _send('POST', '/v1/session', body: {
       'device': identity.fingerprint,
+      'app': app,
       'challenge': c,
       'signature': identity.sign(sessionMessage(peerFingerprint, c)),
     });

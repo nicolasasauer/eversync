@@ -113,9 +113,10 @@ So funktioniert es: Ein Node-Server (Express, better-sqlite3) speichert pro Nutz
 | `packages/eversync` | reines Dart: Datenmodell, HLC, Merge-Regeln, Protokoll, Client, Speicher-Schnittstelle. In-Memory-Speicher für Tests |
 | `packages/eversync_sqlite` | Speicher-Implementierung (sqflite bzw. sqlite3 für Desktop/Server) |
 | `packages/eversync_flutter` | optional: Lebenszyklus (App im Hintergrund, Netzwechsel), Status-Widget |
-| `server/` | Relay (Dart `shelf`, AOT-kompiliert für arm64, Docker-Image) |
+| `packages/eversync_device` | Geräte als Gegenstelle: Identität, TLS, Kopplung, Geräteliste, Anmeldung (`PeerGate`) |
+| `server/` | Relay `eversync-server` (Dart mit `dart:io`, AOT-kompiliert, Docker-Image für arm64/amd64) |
 
-**Offen:** Dart für den Server (Code-Teilung mit dem Client, eine Sprache) oder Go (kleiner, schneller Start)? Empfehlung: Dart, weil die Protokoll- und Testlogik geteilt wird und focus-flow zeigt, dass Geräte selbst Server sein können.
+**Server in Dart (entschieden 04.10.2026).** Protokoll, Kopplung, SQLite-Speicher und Tests werden mit den Paketen geteilt. Statt `shelf` reicht `dart:io` wie beim Server auf dem Gerät.
 
 **Offen:** studiplan hat eine React-Web-App. Ein JS/TS-Client wäre später nötig, oder die Web-App nutzt weiter eine serverseitige API, die auf eversync-Daten aufsetzt.
 
@@ -270,10 +271,10 @@ Auslöser: App-Start, eigene Änderung (kurz entprellt), WebSocket-Hinweis, Netz
 
 ## 8. Sicherheit
 
-- Server bindet nur an die Tailscale-Schnittstelle oder läuft hinter `tailscale serve`. Dann liefert Tailscale die Identität des Aufrufers als Header (`Tailscale-User-Login`), und für den persönlichen Gebrauch ist kein eigenes Login nötig.
-- Für Geräte außerhalb des Tailnets oder fremde Nutzer: Token pro Gerät und App, gehasht gespeichert, widerrufbar.
+- **Relay mit eigenem TLS (entschieden 04.10.2026).** Das Relay hat ein eigenes Schlüsselpaar wie jedes Gerät und lauscht selbst auf allen Schnittstellen (Tailscale und Heimnetz), im Container mit Host-Netz. Nicht hinter `tailscale serve`: Das beendet TLS mit eigenem Zertifikat, und der Fingerabdruck aus der Kopplung passte nicht mehr. Anmeldung wie bei Geräten (signierte Challenge, Sitzung je Namensraum); die frühere Idee mit Tailscale-Identität im Header und Token pro Gerät entfällt damit.
+- **Weboberfläche über HTTPS (entschieden 04.10.2026)** mit demselben selbst signierten Zertifikat: Das Admin-Passwort geht nie im Klartext durchs Heimnetz. Der Browser warnt einmal; der Fingerabdruck steht im Log zum Vergleichen.
 - Kein `Access-Control-Allow-Origin: *`. Web-Clients bekommen eine explizite Liste.
-- Eingehende Änderungen werden auf Größe und Form geprüft (wie `isValidStudyPlan` in studiplan), Rate-Limit pro Gerät.
+- Eingehende Änderungen werden auf Größe und Form geprüft (wie `isValidStudyPlan` in studiplan). Rate-Limit pro Gerät: noch nicht umgesetzt (die Weboberfläche begrenzt Fehlversuche beim Passwort).
 - Ende-zu-Ende-Verschlüsselung der `fields`: siehe **Geräte koppeln** unten (zunächst optional).
 
 ### Geräte koppeln (entschieden 03.10.2026)
@@ -310,7 +311,7 @@ Als Tests in `packages/eversync_device/test/user_journey_test.dart`.
 
 **Ablauf 1: zwei Geräte direkt verbinden.** Beide Geräte laufen zunächst allein (lokaler Modus). Laptop: „Gerät hinzufügen“ zeigt QR-Code und Code. Handy scannt, die Kopplung synchronisiert sofort, beide haben die Daten beider Geräte. Auf dem Laptop ist nichts weiter einzurichten. Offline geänderte Daten werden beim nächsten Sync feldweise zusammengeführt. *Funktioniert.*
 
-**Ablauf 2: zwei Geräte über das Relay.** Auf jedem Gerät die Adresse des Relays eintragen, danach synchronisieren alle über den Pi. *Funktioniert, aber:* Das Relay prüft noch niemanden (Meilenstein 4), und das Relay muss heute auf jedem Gerät einzeln eingetragen werden.
+**Ablauf 2: zwei Geräte über das Relay.** In der Weboberfläche des Relays „Gerät hinzufügen“, in der App den QR-Code scannen (oder Code plus Adresse eintippen). Das Relay steht danach in der Geräteliste; jedes Gerät, das mit diesem gekoppelt ist, synchronisiert nach seinem nächsten Sync ebenfalls über den Pi. *Funktioniert* (seit Meilenstein 4, Tests in `server/test/relay_server_test.dart`).
 
 **Ablauf 3: von direkt zum Relay wechseln.** Sobald ein Gerät das Relay kennt, lädt es alles hoch, auch die Änderungen der anderen Geräte, die es direkt bekommen hat (Outbox). Die Stempel des Relays erreichen die übrigen Geräte auch auf dem direkten Weg. Danach kann der direkte Sync abgeschaltet oder parallel weiterbenutzt werden, ohne Verlust und ohne doppeltes Hochladen. *Funktioniert.*
 
@@ -370,7 +371,7 @@ Umgesetzt in `eversync` (04.10.2026):
 1. **Kern ohne Netzwerk:** Datenmodell, HLC, Feld-LWW, Grabsteine, appendOnly, In-Memory-Speicher. Konformitätstests aus focus-flow portiert und grün.
 2. **Protokoll:** Push/Pull mit Cursor über In-Memory-Transport, dann HTTP. Fehlerinjektionstests.
 3. **SQLite-Speicher** mit Transaktionen und Outbox.
-4. **Server** (`shelf`) + Docker-Image für arm64, Deployment auf den Pi hinter `tailscale serve`.
+4. **Server** + Docker-Image für arm64, Deployment auf den Pi (eigenes TLS, siehe Abschnitt 8).
 5. **Blobs.**
 6. **Erste App anbinden:** Streitkarte (einfachster Fall), danach focus-flow.
 
@@ -386,4 +387,13 @@ Umgesetzt in `eversync` (04.10.2026):
 - Meilenstein 3 ist umgesetzt: `packages/eversync_sqlite` mit `SqliteStore` auf `package:sqlite3` (entschieden 03.10.2026: reines Dart statt `sqflite`, damit dasselbe Paket in Apps auf Android, Windows und Linux und später im Server läuft; 2.x, weil 3.x Dart ≥ 3.10 verlangt). WAL, `synchronous = FULL`, eine Transaktion pro Replica-Vorgang, Kennung und Schemaversion im Dateikopf. Getestet mit Vertragstests gegen beide Speicher, Gleichwertigkeit zu `MemoryStore` (eigenschaftsbasiert, mit Neustarts), voller Platte und echten Prozessabstürzen (Abbruch in der Transaktion, SIGKILL).
 - Geräte koppeln (Abschnitt 8) ist umgesetzt in `packages/eversync_device`: Identität, Server auf dem Gerät, Kopplung per QR-Code und Code, synchronisierte Geräteliste, Entfernen, Adress-Rangfolge. Es fehlen noch die Gerätesuche im WLAN (mDNS, braucht `eversync_flutter`) und die Ende-zu-Ende-Verschlüsselung.
 - Sync-Planer und Änderungs-Stream (Abschnitt 8, **Sync-Anlässe**) sind umgesetzt (`SyncScheduler`, `Replica.updates`). Lebenszyklus, Netzwechsel und Hintergrund-Sync bindet später `eversync_flutter` an.
-- Aus Abschnitt 6 noch nicht umgesetzt: gzip, Prüfsumme pro Stapel, `/v1/digest`, `/v1/live`, Blobs, Anmeldung.
+- Meilenstein 4 ist umgesetzt (`server/`, `eversync-server`):
+  - `RelayStore` als Schnittstelle der Relay-Datenhaltung, `SqliteRelayStore` in `eversync_sqlite` (ein Push-Stapel pro Transaktion, WAL, `synchronous = FULL`, eigene Dateikennung).
+  - Das Relay wird wie ein Gerät gekoppelt und steht mit Rolle `relay` in der Geräteliste (`DeviceRecord.role`). Je Namensraum führt es die Geräteliste als kleine `Replica` nur aus den `_devices`-Änderungen seines Protokolls; damit gelten dieselben Regeln wie auf den Geräten. Was das Relay selbst schreibt (Kopplung, Entfernen), landet als Änderung im Protokoll.
+  - Einladung ohne Namensraum (entschieden 04.10.2026: das Gerät wählt); ein neuer Namensraum entsteht bei der ersten Kopplung. Sitzungen gelten je Namensraum; ein Gerät liest und schreibt nur seinen.
+  - Anmeldung und Kopplung liegen gemeinsam für Gerät und Relay in `PeerGate` (`eversync_device`).
+  - Weboberfläche auf eigenem Port: Admin-Passwort (beim ersten Start erzeugt, im Log, PBKDF2-gehasht, änderbar, `reset-admin-password`), Sitzungs-Cookie mit `Secure`/`HttpOnly`/`SameSite=Strict`, CSRF-Token, Prüfung des Ursprungs, höchstens 5 Fehlversuche pro Minute, kein JavaScript, strenge CSP. Einladung als QR-Code (SVG) und Code, Geräte je Namensraum, Entfernen mit Rückfrage.
+  - Docker-Image `ghcr.io/nicolasasauer/eversync-server` (arm64, amd64), unprivilegierter Nutzer, Volume `/data`, sauberes Beenden bei `docker stop`. Die CI baut es bei jedem Lauf und veröffentlicht es nach einem Merge auf `main`.
+  - Gefunden und behoben: Nach einem Neustart der Gegenstelle scheiterte die erste Anfrage an der gehaltenen Verbindung (der Client wiederholt jetzt einmal); der Server beendete sich bei SIGTERM nicht.
+  - Noch nicht: Rate-Limit pro Gerät, laufende Sicherung (siehe `server/README.md`), Verdichtung des Protokolls.
+- Aus Abschnitt 6 noch nicht umgesetzt: gzip, Prüfsumme pro Stapel, `/v1/digest`, `/v1/live`, Blobs.

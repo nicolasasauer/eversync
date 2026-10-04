@@ -16,7 +16,16 @@ library;
 
 export 'src/client.dart'
     show DeviceTransport, PairingResult, PeerUnreachable, pairWith;
-export 'src/devices.dart' show DeviceRecord, readDevice, readDevices;
+export 'src/devices.dart'
+    show
+        DeviceRecord,
+        deviceRole,
+        readDevice,
+        readDevices,
+        relayRole,
+        writeDeviceIfChanged;
+export 'src/gate.dart'
+    show GateSession, Membership, PeerGate, readBody, readJson, respondJson;
 export 'src/identity.dart' show DeviceIdentity;
 export 'src/mesh.dart' show DeviceMesh, localAddresses;
 export 'src/pairing.dart'

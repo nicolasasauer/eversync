@@ -15,9 +15,9 @@ Robuste, offline-first Synchronisierung für eigene Flutter/Dart-Apps – über 
 |---|---|---|
 | [`packages/eversync`](packages/eversync) | Kern (reines Dart, ohne Netzwerkzwang): Datenmodell, HLC, Zusammenführung, Quarantäne, Protokoll, Relay-Logik, Sync-Client, Geräte als Gegenstelle, Sync-Planer, Änderungs-Stream | Meilensteine 1–2 |
 | [`packages/eversync_sqlite`](packages/eversync_sqlite) | dauerhafter Speicher auf SQLite (Android, iOS, Windows, macOS, Linux, Server) | Meilenstein 3 |
-| [`packages/eversync_device`](packages/eversync_device) | Server auf dem Gerät, Kopplung per QR-Code/Code, synchronisierte Geräteliste | in Arbeit |
+| [`packages/eversync_device`](packages/eversync_device) | Server auf dem Gerät, Kopplung per QR-Code/Code, synchronisierte Geräteliste | umgesetzt |
 | `packages/eversync_flutter` | Lebenszyklus, Hintergrund-Sync, Gerätesuche im WLAN, QR-Code | geplant |
-| `server/` | Relay auf dem Pi (`eversync-server`) | geplant (Meilenstein 4) |
+| [`server/`](server) | Relay auf dem Pi (`eversync-server`): gekoppelt wie ein Gerät, Weboberfläche mit Admin-Passwort, SQLite, Docker-Image für arm64/amd64 | Meilenstein 4 |
 
 ## Schnellstart
 
@@ -48,15 +48,17 @@ final scheduler = SyncScheduler(replica: replica, jobs: [mesh.job])..start();
 replica.updates.where((u) => u.affects('lectures')).listen((_) => reload());
 ```
 
+Mit Relay auf dem Pi: `eversync-server` per Docker starten, in seiner Weboberfläche „Gerät hinzufügen“ und den QR-Code genauso mit `mesh.pair(...)` koppeln. Danach steht das Relay in der Geräteliste und gilt für alle Geräte (siehe [server/README.md](server/README.md)).
+
 Die READMEs der Pakete beschreiben die Einzelheiten und Tests.
 
 ## Entwicklung
 
 ```sh
-cd packages/eversync && dart test          # ebenso eversync_sqlite, eversync_device
+cd packages/eversync && dart test          # ebenso eversync_sqlite, eversync_device, server
 ```
 
-Die CI prüft jedes Paket mit Dart 3.5.0 (Mindestversion) und der aktuellen stabilen Version, SQLite und Geräte-Sync zusätzlich unter Windows.
+Die CI prüft jedes Paket mit Dart 3.5.0 (Mindestversion) und der aktuellen stabilen Version, SQLite und Geräte-Sync zusätzlich unter Windows. Sie baut außerdem das Docker-Image für `linux/amd64` und `linux/arm64` und startet es einmal; nach einem Merge auf `main` wird es als `ghcr.io/nicolasasauer/eversync-server` veröffentlicht.
 
 Konzept, Entscheidungen und offene Punkte: [docs/KONZEPT.md](docs/KONZEPT.md). Erkenntnisse aus focus-flow: [docs/ERKENNTNISSE-FOCUS-FLOW.md](docs/ERKENNTNISSE-FOCUS-FLOW.md).
 
