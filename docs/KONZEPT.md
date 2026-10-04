@@ -349,19 +349,26 @@ Umgesetzt in `eversync` (04.10.2026):
 | **focus-flow** | `sessions` und `subjects` als Sammlungen mit Feld-LWW. Bestehende Daten einmalig als Änderungen mit ihrer `updatedAt` als HLC importieren. Mesh bleibt möglich, Relay kommt dazu. Server nur noch im Tailnet |
 | **studiplan** | Plan in `plans`/`semesters`/`lectures` zerlegen. Outbox behebt den Verlust von Offline-Änderungen. Der Node-Server kann bis zum JS-Client parallel weiterlaufen |
 
-**studiplan im Detail (Stand 01.10.2026):**
+**studiplan im Detail (Stand 04.10.2026):**
 - Bereits vorbereitet: Ausstehende Speichervorgänge werden wiederholt, bevor der Abruf den lokalen Plan ersetzt (Flutter wie Web). Neue Pläne bekommen zufällige Semester-IDs, sodass unabhängig angelegte Pläne nicht zusammenfallen. Ältere Pläne tragen weiterhin `semester-1` … `semester-n`. Innerhalb eines Plans ist das eindeutig und genügt für den Import.
 - Felder: Vorlesungen sind flach (`name`, `ects`, `examDate`, `season`, `color`, `passed`, `grade`, `oralExam`, `description`) und werden je ein `Field.lww()`. Der Parkplatz ist kein eigenes Array mehr, sondern `semesterId = null`. Verschieben ändert damit nur ein Feld.
 - Reihenfolge: Heute zählt die Array-Position (`sortSemesterLectures` sortiert sie dauerhaft um). Beim Import wird daraus ein Sortierfeld.
 - Verwaiste Vorlesungen: Löscht ein Gerät ein Semester, während ein anderes eine Vorlesung hineinlegt, zeigt die Vorlesung auf einen Grabstein. Regel in der App: Vorlesungen ohne existierendes Semester erscheinen im Parkplatz.
 - `importJson` und `initializePlan` ersetzen heute den ganzen Plan. Sie müssen in `set`/`delete` gegen den aktuellen Stand übersetzt werden.
-- **Offen (Wunsch 04.10.2026):** Konten in studiplan grundsätzlich überdenken. Meist ist es eine Person mit mehreren Plänen; „Konto anlegen“ verwirrt eher. Richtung: keine Konten, sondern mehrere Pläne als Daten in *einem* Namensraum (`studiplan`), Zugriff über gekoppelte Geräte. Die Anmeldung per Benutzername und Passwort am Server entfällt ohnehin (siehe Abschnitt 8, Relay in der Geräteliste). Mit der studiplan-Session abstimmen.
-- Konten (entschieden 02.10.2026): Ein Konto entspricht einem Studium (z. B. Bachelor und Master getrennt). Man legt Konten selbst in der App an. Die App startet ohne Konto im lokalen Modus, die Freigabe für andere Geräte kommt später (in studiplan umgesetzt mit „Mit Server synchronisieren“).
-  - Jedes Konto ist ein eigener Namensraum, z. B. `app = "studiplan/<konto>"`. Merge-Logik, `seq` und Cursor bleiben unverändert.
-  - Der Server prüft generisch, ob ein Token für den Namensraum freigegeben ist (bei `POST /v1/changes` und `GET /v1/changes`). Das ist keine App-Logik.
-  - Teilen zwischen Konten ist nicht vorgesehen. Eine spätere Freigabe weiterer Namensräume für ein Token wäre ohne Änderung des Datenmodells möglich.
-  - Anmeldung (entschieden 02.10.2026): Benutzername und optionales Passwort wie bisher. Der Server hat eine eigene Kontentabelle; die bestehenden bcrypt-Hashes werden beim Umzug unverändert übernommen, niemand muss ein neues Passwort setzen. Nach der Anmeldung bekommt jedes Gerät einen dauerhaften Token, der gehasht gespeichert wird und einzeln widerrufbar ist. Anmelden muss man sich also nur einmal pro Gerät, auch über Server-Neustarts hinweg.
-- Dart-Version: Die CI von studiplan baut mit Flutter 3.22 (Dart 3.4), eversync verlangt Dart 3.5. Vor der Anbindung muss studiplan auf mindestens Flutter 3.24 gehen.
+- **Pläne statt Konten (entschieden 04.10.2026, ersetzt die Konto- und Anmeldeentscheidung vom 02.10.2026).** In der Regel plant eine Person ein bis zwei Studiengänge (Bachelor, Master). „Konto anlegen“ verwirrt dabei eher.
+  - Die App startet ohne Konto und ohne Anmeldung direkt mit einem Plan. Mehrere Pläne liegen nebeneinander, man wechselt zwischen ihnen wie zwischen Dokumenten.
+  - Alle Pläne einer Person liegen in **einem** Namensraum `studiplan`. Ein Plan ist ein Datensatz in `plans`; `semesters` und `lectures` tragen eine `planId`. Der Parkplatz bleibt `semesterId = null`, die Vorlesung behält dabei ihre `planId`.
+  - Planweite Einstellungen sind Felder von `plans` (Name, Regelstudienzeit, Startsemester, Ziel-ECTS, Gewichtung der Durchschnittsnote, Sortierung) und werden einzeln per LWW zusammengeführt.
+  - Einen Plan löschen setzt nur den Grabstein in `plans`. Semester und Vorlesungen eines gelöschten Plans blendet die App aus; sie bleiben im Protokoll. Ein späteres `set` am Plan belebt ihn samt Inhalt wieder.
+  - Synchronisieren gilt für die Person, nicht für einen Plan: Geräte und Relay werden gekoppelt (Abschnitt 8), danach sind alle Pläne überall gleich. Eine Anmeldung mit Benutzername und Passwort gibt es in der eversync-Welt nicht mehr; damit entfällt auch die Übernahme der bcrypt-Hashes.
+  - Teilen einzelner Pläne mit anderen Personen ist nicht vorgesehen. Später ginge es über einen eigenen Namensraum je geteiltem Plan, ohne das Datenmodell zu ändern.
+- **Umbau in studiplan (Plan, Stand 04.10.2026):**
+  1. Oberfläche ohne eversync vorziehen: Planliste statt Benutzerliste im lokalen Modus (anlegen, umbenennen, löschen, wechseln). Beim Update werden lokale Benutzer zu Plänen (Name = bisheriger Planname, sonst Benutzername), lokale Passwörter entfallen. Das Archiv aus „Mit Server synchronisieren“ wird zu normalen Plänen.
+  2. Datenhaltung auf eversync umstellen: `Replica` mit `SqliteStore`, Provider liest aus `plans`/`semesters`/`lectures` und schreibt einzelne `set`/`delete`. Einmaliger Import der bestehenden Pläne als Änderungen; Sortierfeld und Parkplatz-Regel wie oben. `importJson` legt einen neuen Plan an, statt den aktuellen zu ersetzen.
+  3. Geräte koppeln einbauen (`eversync_device`): „Gerät hinzufügen“ mit QR-Code/Code, Geräteliste, Sync-Status. Relay optional als weiteres Gerät.
+  4. Alter Node-Server: bleibt für die Web-App, bis über deren Zukunft entschieden ist (siehe **Offen** in Abschnitt 4). Die Flutter-App braucht ihn nach Schritt 3 nicht mehr; „Mit Server synchronisieren“ wird dann durch „Gerät hinzufügen“ ersetzt. Bis dahin gilt dort die Passwortpflicht (studiplan#48).
+  Schritt 1 und 2 ändern dieselben Dateien (Provider, Modelle, Anmeldeseite). Sie sollten nur von einer Session bearbeitet werden, nicht parallel zu anderen Umbauten der Oberfläche.
+- Dart-Version: studiplan baut seit studiplan#42 mit Flutter 3.44 (Dart ≥ 3.10) und kann eversync direkt einbinden.
 - Web-App: Solange sie über `/api/plan/:username` ganze Pläne schreibt, überschreibt sie zusammengeführte Änderungen (siehe **Offen** in Abschnitt 4).
 
 ---
