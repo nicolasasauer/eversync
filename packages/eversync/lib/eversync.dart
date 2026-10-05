@@ -7,9 +7,12 @@
 /// Sync-Client, Sync-Planer und Änderungs-Stream.
 ///
 /// Der HTTP-Transport liegt in `package:eversync/http.dart`.
+///
+/// Apps mit eversync zeigen [poweredByEverSync] an (siehe README).
 library;
 
 export 'src/api.dart' show ApiRequest, ApiResponse, SyncApi;
+export 'src/attribution.dart' show everSyncUrl, poweredByEverSync;
 export 'src/change.dart' show Change, Ops, ServerStamp, Stamp;
 export 'src/hlc.dart' show Hlc, HlcClock, maxHlcCounter;
 export 'src/ids.dart' show IdGenerator;

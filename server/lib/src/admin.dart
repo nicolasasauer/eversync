@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:eversync/eversync.dart' show everSyncUrl, poweredByEverSync;
 import 'package:eversync_device/eversync_device.dart';
 
 import 'admin_password.dart';
@@ -357,7 +358,8 @@ final class AdminServer {
       '<meta name="viewport" content="width=device-width, initial-scale=1">'
       '<title>${_e(title)} – eversync</title><style>$_css</style></head>'
       '<body><main><header>eversync-server</header><h1>${_e(title)}</h1>'
-      '$body</main></body></html>';
+      '$body<footer><a href="$everSyncUrl" rel="noreferrer">'
+      '$poweredByEverSync</a></footer></main></body></html>';
 
   static const String _css = '''
 :root{color-scheme:light dark;--fg:#1d1d1f;--bg:#f7f7f8;--card:#fff;--muted:#666;--accent:#2f6fde;--danger:#c62828;--line:#ddd}
@@ -380,6 +382,7 @@ nav{display:flex;gap:1.5rem;align-items:center}a{color:var(--accent)}
 .qr svg{max-width:100%;height:auto;background:#fff;padding:.5rem;border-radius:8px}
 code{font-family:ui-monospace,monospace;word-break:break-all}
 dt{color:var(--muted);font-size:.9rem}dd{margin:0 0 .5rem}
+footer{margin-top:2rem;color:var(--muted);font-size:.85rem}footer a{color:inherit}
 ''';
 
   static void _securityHeaders(HttpResponse response) {

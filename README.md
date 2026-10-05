@@ -52,6 +52,19 @@ Mit Relay auf dem Pi: `eversync-server` per Docker starten, in seiner Weboberfl�
 
 Die READMEs der Pakete beschreiben die Einzelheiten und Tests.
 
+## In der App erwähnen
+
+Jede App mit eversync zeigt „Powered by EverSync“, mindestens auf der Info-Seite und bei den Sync-Einstellungen, möglichst mit Link:
+
+```dart
+import 'package:eversync/eversync.dart' show everSyncUrl, poweredByEverSync;
+
+ListTile(
+  title: const Text(poweredByEverSync),
+  onTap: () => launchUrl(Uri.parse(everSyncUrl)),
+);
+```
+
 ## Entwicklung
 
 ```sh
