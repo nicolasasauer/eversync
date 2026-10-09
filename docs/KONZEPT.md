@@ -348,7 +348,7 @@ Umgesetzt in `eversync` (04.10.2026):
 | App | Schritte |
 |---|---|
 | **streitkarte** | Erster Nutzer. `EventLog` wird zur `appendOnly`-Sammlung, Tonaufnahmen werden Blobs. Kaum Umbau, weil schon ereignisbasiert |
-| **focus-flow** | `sessions` und `subjects` als Sammlungen mit Feld-LWW. Bestehende Daten einmalig als Änderungen mit ihrer `updatedAt` als HLC importieren. Mesh bleibt möglich, Relay kommt dazu. Server nur noch im Tailnet |
+| **focus-flow** | `sessions` und `subjects` als Sammlungen mit Feld-LWW. Bestehende Daten einmalig als Änderungen mit ihrer `updatedAt` als HLC importieren. Mesh bleibt möglich, Relay kommt dazu. Server nur noch im Tailnet  Details und Umstellung: `INTEGRATION-FOCUS-FLOW.md` |
 | **studiplan** | Plan in `plans`/`semesters`/`lectures` zerlegen. Outbox behebt den Verlust von Offline-Änderungen. Der Node-Server kann bis zum JS-Client parallel weiterlaufen |
 
 **studiplan im Detail (Stand 04.10.2026):**
