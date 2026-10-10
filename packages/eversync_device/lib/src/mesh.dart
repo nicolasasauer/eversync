@@ -154,6 +154,9 @@ final class DeviceMesh {
   final _pokes = StreamController<String>.broadcast();
   MeshRoute? _lastRoute;
 
+  /// Ende der letzten Runde von [syncRound] (zu [_lastRoute]).
+  int? _lastRoundAt;
+
   /// Der eigene Eintrag in der Geräteliste.
   Future<DeviceRecord> ownRecord() async => DeviceRecord(
         fingerprint: identity.fingerprint,
@@ -353,6 +356,7 @@ final class DeviceMesh {
             ? deviceReports.values.any((r) => r.ok)
             : relays.isEmpty);
     _lastRoute = route;
+    _lastRoundAt = _now();
     if (!_routes.isClosed) _routes.add(route);
     final complete = ok && (relayOk || deviceReports.values.every((r) => r.ok));
     return MeshRound(
@@ -392,22 +396,41 @@ final class DeviceMesh {
   /// holt es das Neue dort selbst ([pokes]); wenn nein, muss der Absender
   /// dieses Gerät direkt versorgen.
   Future<bool> _handlePoke(String fingerprint) async {
+    final viaRelay = await _reachesRelay();
+    if (viaRelay && !_pokes.isClosed) _pokes.add(fingerprint);
+    return viaRelay;
+  }
+
+  /// Ob dieses Gerät gerade ein Relay erreicht, schnell genug für die
+  /// Antwort auf einen Hinweis. Der Absender wartet höchstens
+  /// [probeTimeout]; eine volle Prüfung dauert bei einem Relay, das Pakete
+  /// verschluckt, genauso lange, und die Antwort käme genau dann zu spät, wenn
+  /// sie „nein“ lautet. Deshalb gilt der Weg der letzten Runde, solange sie
+  /// nicht älter als [peerFallbackTtl] ist. Sonst wird mit halber Frist
+  /// geprüft; ohne Antwort heißt es „nein“, und dieses Gerät wird direkt
+  /// versorgt (das kommt höchstens doppelt an).
+  Future<bool> _reachesRelay() async {
+    final last = _lastRoundAt;
+    if (last != null && _now() - last <= peerFallbackTtl.inMilliseconds) {
+      return _lastRoute == MeshRoute.relay;
+    }
     final relays = [
       for (final p in await peers())
         if (p.isRelay) p.fingerprint
     ];
     if (relays.isEmpty) return false;
-    final reachable =
-        await Future.wait([for (final r in relays) _reachable(r)]);
-    final viaRelay = reachable.contains(true);
-    if (viaRelay && !_pokes.isClosed) _pokes.add(fingerprint);
-    return viaRelay;
+    final timeout = probeTimeout ~/ 2;
+    final reachable = await Future.wait(
+        [for (final r in relays) _reachable(r, timeout: timeout)]);
+    return reachable.contains(true);
   }
 
-  Future<bool> _reachable(String fingerprint) {
+  Future<bool> _reachable(String fingerprint, {Duration? timeout}) {
     _client(fingerprint); // legt den Transport an
     if (_canReach?.call(fingerprint) == false) return Future.value(false);
-    return _clients[fingerprint]!.$2.isReachable(timeout: probeTimeout);
+    return _clients[fingerprint]!
+        .$2
+        .isReachable(timeout: timeout ?? probeTimeout);
   }
 
   /// Sagt einem Gerät, das in dieser Runde nicht dran war, dass es beim Relay
@@ -467,6 +490,11 @@ final class DeviceMesh {
             replica: replica,
             transport: transport,
             peer: 'device:$fingerprint',
+            // Was die Gegenstelle darf, sagt die Geräteliste, nicht sie
+            // selbst. Ein entfernter Eintrag darf nichts.
+            trustedCapabilities: () async =>
+                (await readDevice(replica, fingerprint))?.capabilities ??
+                const <String>{},
           ),
           transport,
         );

@@ -241,7 +241,10 @@ void main() {
       final (a, b, _) = await mixed();
       await b.mesh.syncRound();
       await a.mesh.syncRound();
+      // Die Zeit vergeht für beide; B antwortet auf den Hinweis dann nicht
+      // mehr aus seiner alten Runde, sondern prüft das Relay und erreicht es.
       a.clock.advance(const Duration(minutes: 11));
+      b.clock.advance(const Duration(minutes: 11));
 
       await a.replica.set('lectures', 'l6', {'name': 'Statistik'});
       final round = await a.mesh.syncRound();
@@ -559,6 +562,85 @@ void main() {
       await a.mesh.syncRound(); // nichts Neues
       await a.mesh.syncRound();
       expect(pokes, hasLength(1));
+    });
+
+    /// A, B und Relay mit kurzer Frist; auf B zeigt der Relay-Eintrag auf
+    /// eine Gegenstelle, die annimmt, aber nie antwortet (Pakete werden
+    /// verschluckt). A erreicht das Relay normal.
+    Future<(Node, Node, Node, List<Socket>)> swallowed() async {
+      const t = Duration(milliseconds: 600);
+      final a = await node('laptop', probeTimeout: t);
+      final b = await node('handy', probeTimeout: t);
+      final r = await node('pi', probeTimeout: t);
+      await pair(a, b);
+      await pair(a, r);
+      await markRelay(a, r);
+      await b.mesh.syncAll(); // B kennt das Relay jetzt
+      final hanging = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      sockets.add(hanging);
+      final held = <Socket>[];
+      hanging.listen(held.add);
+      await markRelay(b, r, address: '127.0.0.1:${hanging.port}');
+      await a.mesh.syncRound(); // einmalige Probe von B ist damit durch
+      return (a, b, r, held);
+    }
+
+    test(
+        'B ohne frische Runde, Relay verschluckt Pakete: Antwort rechtzeitig, '
+        'A versorgt B direkt', () async {
+      final (a, b, _, held) = await swallowed();
+      await a.replica.set('lectures', 'l9', {'name': 'Neues'});
+      final round = await a.mesh.syncRound();
+      expect(round.route, MeshRoute.relay);
+      expect(round.reports[b.fingerprint]?.ok, isTrue);
+      expect(await b.lecture('l9'), {'name': 'Neues'});
+      for (final s in held) {
+        s.destroy();
+      }
+    });
+
+    test('B zuletzt ohne Relay: Antwort sofort aus der letzten Runde',
+        () async {
+      final (a, b, _, held) = await swallowed();
+      expect((await b.mesh.syncRound()).route, MeshRoute.p2p);
+      await a.replica.set('lectures', 'l10', {'name': 'Neues'});
+      final watch = Stopwatch()..start();
+      final round = await a.mesh.syncRound();
+      expect(round.reports[b.fingerprint]?.ok, isTrue);
+      expect(await b.lecture('l10'), {'name': 'Neues'});
+      // Keine Prüfung bei B: deutlich unter der Frist von A plus Runde.
+      expect(watch.elapsed, lessThan(const Duration(milliseconds: 1500)));
+      for (final s in held) {
+        s.destroy();
+      }
+    });
+
+    test(
+        'B mit veraltetem Stand „Relay“: holt selbst, fällt zurück, '
+        'nichts geht verloren', () async {
+      var bReachesRelay = true;
+      final relayFp = identityFor('pi').fingerprint;
+      final a = await node('laptop');
+      final b =
+          await node('handy', canReach: (fp) => fp != relayFp || bReachesRelay);
+      final r = await node('pi');
+      await pair(a, b);
+      await pair(a, r);
+      await markRelay(a, r);
+      await b.mesh.syncAll();
+      expect((await b.mesh.syncRound()).route, MeshRoute.relay);
+      await a.mesh.syncRound();
+      // Jetzt erreicht B das Relay nicht mehr, weiß es aber noch nicht.
+      bReachesRelay = false;
+      final pokes = <String>[];
+      b.mesh.pokes.listen(pokes.add);
+      await a.replica.set('lectures', 'l11', {'name': 'Neues'});
+      await a.mesh.syncRound();
+      expect(pokes, [a.fingerprint]);
+      // Die ausgelöste Runde von B fällt auf p2p zurück und holt es bei A.
+      final own = await b.mesh.syncRound();
+      expect(own.route, MeshRoute.p2p);
+      expect(await b.lecture('l11'), {'name': 'Neues'});
     });
   });
 }
