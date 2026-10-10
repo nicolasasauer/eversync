@@ -28,6 +28,7 @@ final class MeshRound {
     required this.route,
     required this.reports,
     required this.ok,
+    required this.complete,
   });
 
   final MeshRoute route;
@@ -42,6 +43,11 @@ final class MeshRound {
   /// ein ausgeschaltetes Gerät lässt die Runde nicht scheitern, solange ein
   /// anderes erreicht wurde (es holt später über seinen Cursor nach).
   final bool ok;
+
+  /// Ob außerdem keine versuchte direkte Runde gescheitert ist. `ok` und nicht
+  /// `complete` heißt: Es ging etwas durch, aber ein Gerät wurde nicht
+  /// erreicht. Ein Relay-Ausfall bei funktionierendem p2p ist vollständig.
+  final bool complete;
 }
 
 /// Ein Gerät im Verbund der eigenen Geräte: Server für die anderen,
@@ -94,6 +100,7 @@ final class DeviceMesh {
       clock: clock,
       random: random,
       onFallbackPeer: (fp) => mesh._fallbackSeen[fp] = mesh._now(),
+      onPoke: (fp) => mesh._handlePoke(fp),
     );
     mesh = DeviceMesh._(
       replica,
@@ -144,6 +151,7 @@ final class DeviceMesh {
   /// Fingerabdruck → Zeit der letzten direkten Runde trotz Relay-Weg.
   final Map<String, int> _lastDirect = {};
   final _routes = StreamController<MeshRoute>.broadcast();
+  final _pokes = StreamController<String>.broadcast();
   MeshRoute? _lastRoute;
 
   /// Der eigene Eintrag in der Geräteliste.
@@ -263,11 +271,8 @@ final class DeviceMesh {
     final reports = <String, SyncReport>{};
 
     final probes = <String, Future<bool>>{};
-    Future<bool> probe(String fp) => probes.putIfAbsent(fp, () {
-          _client(fp); // legt den Transport an
-          if (_canReach?.call(fp) == false) return Future.value(false);
-          return _clients[fp]!.$2.isReachable(timeout: probeTimeout);
-        });
+    Future<bool> probe(String fp) =>
+        probes.putIfAbsent(fp, () => _reachable(fp));
     for (final relay in relays) {
       unawaited(probe(relay.fingerprint));
     }
@@ -322,6 +327,20 @@ final class DeviceMesh {
       deviceReports[fp] = await syncWith(fp);
     }
     reports.addAll(deviceReports);
+
+    // Hat dieses Gerät dem Relay Neues gebracht, erfahren es die übrigen
+    // erreichbaren Geräte sofort und holen es dort (oder werden, falls sie
+    // kein Relay erreichen, direkt versorgt).
+    final uploaded = relays.fold<int>(
+        0, (n, r) => n + (reports[r.fingerprint]?.pushed ?? 0));
+    if (relayOk && uploaded > 0) {
+      final served = {for (final d in targets) d.fingerprint};
+      final others = [
+        for (final d in devices)
+          if (!served.contains(d.fingerprint)) d
+      ];
+      reports.addAll(await _pokeDevices(others));
+    }
     _dropRemovedClients(all);
 
     final route = relayOk
@@ -335,7 +354,9 @@ final class DeviceMesh {
             : relays.isEmpty);
     _lastRoute = route;
     if (!_routes.isClosed) _routes.add(route);
-    return MeshRound(route: route, reports: reports, ok: ok);
+    final complete = ok && (relayOk || deviceReports.values.every((r) => r.ok));
+    return MeshRound(
+        route: route, reports: reports, ok: ok, complete: complete);
   }
 
   /// Auftrag für den [SyncScheduler]: eine Runde nach [syncRound]. Ein
@@ -345,11 +366,75 @@ final class DeviceMesh {
   /// (höchstens bis zum Intervall).
   SyncJob get job => () async => (await syncRound()).ok;
 
+  /// Wie [job], aber mit Zwischenstufe: Wurde ein Gerät nicht erreicht,
+  /// obwohl andere Gegenstellen durchkamen, meldet der Auftrag
+  /// [SyncOutcome.partial], und der Planer wiederholt nach kurzer Pause statt
+  /// erst im Intervall. Für `SyncScheduler(outcomeJobs: [mesh.outcomeJob])`.
+  SyncOutcomeJob get outcomeJob => () async {
+        final round = await syncRound();
+        if (!round.ok) return SyncOutcome.failed;
+        return round.complete ? SyncOutcome.done : SyncOutcome.partial;
+      };
+
   /// Der Weg der letzten Runde (`null` vor der ersten).
   MeshRoute? get lastRoute => _lastRoute;
 
   /// Meldet den Weg nach jeder Runde von [syncRound].
   Stream<MeshRoute> get routes => _routes.stream;
+
+  /// Ein Gerät hat „es gibt Neues“ gemeldet (`POST /v1/poke`) und dieses
+  /// Gerät erreicht ein Relay: Eine Runde holt das Neue dort. Ereignis =
+  /// Fingerabdruck des Absenders. Für
+  /// `SyncScheduler(triggers: [mesh.pokes])`.
+  Stream<String> get pokes => _pokes.stream;
+
+  /// Antwort auf einen Hinweis: erreicht dieses Gerät ein Relay? Wenn ja,
+  /// holt es das Neue dort selbst ([pokes]); wenn nein, muss der Absender
+  /// dieses Gerät direkt versorgen.
+  Future<bool> _handlePoke(String fingerprint) async {
+    final relays = [
+      for (final p in await peers())
+        if (p.isRelay) p.fingerprint
+    ];
+    if (relays.isEmpty) return false;
+    final reachable =
+        await Future.wait([for (final r in relays) _reachable(r)]);
+    final viaRelay = reachable.contains(true);
+    if (viaRelay && !_pokes.isClosed) _pokes.add(fingerprint);
+    return viaRelay;
+  }
+
+  Future<bool> _reachable(String fingerprint) {
+    _client(fingerprint); // legt den Transport an
+    if (_canReach?.call(fingerprint) == false) return Future.value(false);
+    return _clients[fingerprint]!.$2.isReachable(timeout: probeTimeout);
+  }
+
+  /// Sagt einem Gerät, das in dieser Runde nicht dran war, dass es beim Relay
+  /// Neues gibt. Antwortet es, dass es kein Relay erreicht (oder keinen
+  /// Hinweis versteht), wird es sofort direkt versorgt.
+  Future<Map<String, SyncReport>> _pokeDevices(
+      List<DeviceRecord> devices) async {
+    final answers = await Future.wait([
+      for (final d in devices)
+        () async {
+          _client(d.fingerprint);
+          if (_canReach?.call(d.fingerprint) == false) return null;
+          return _clients[d.fingerprint]!.$2.poke(timeout: probeTimeout);
+        }()
+    ]);
+    final served = <String, SyncReport>{};
+    for (var i = 0; i < devices.length; i++) {
+      final fp = devices[i].fingerprint;
+      // `null`: nicht erreichbar oder versteht den Hinweis nicht; dort hilft
+      // erst die stille Probe oder dessen eigene Runde.
+      if (answers[i] != false) continue;
+      _fallbackSeen[fp] = _now();
+      _clients[fp]!.$2.announceFallback = false;
+      served[fp] = await syncWith(fp);
+    }
+    return served;
+  }
 
   /// Sync-Status je gekoppeltem Gerät (nur für bereits versuchte).
   Map<String, SyncStatus> get statuses => {
@@ -363,6 +448,7 @@ final class DeviceMesh {
     }
     _clients.clear();
     await _routes.close();
+    await _pokes.close();
     await server.close();
   }
 

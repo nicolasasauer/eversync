@@ -15,16 +15,28 @@ enum PeerRole {
   device,
 }
 
+/// Fähigkeit: stempelt Änderungen beim ersten Empfang (`seq`, `receivedAt`,
+/// `maxDrift`) und bestätigt sie dauerhaft, sodass die Outbox sich leert.
+const String capabilityStamps = 'stamps';
+
+/// Fähigkeit: ist eine verlässliche Zeitquelle; Clients korrigieren ihre Uhr
+/// danach.
+const String capabilityTimeSource = 'timeSource';
+
 /// Antwort auf `GET /v1/hello`.
 final class Hello {
-  const Hello({
+  Hello({
     required this.serverId,
     required this.protocol,
     required this.time,
     required this.maxDrift,
     this.role = PeerRole.relay,
     this.device,
-  });
+    Set<String>? capabilities,
+  }) : capabilities = Set.unmodifiable(capabilities ??
+            (role == PeerRole.relay
+                ? const {capabilityStamps, capabilityTimeSource}
+                : const <String>{}));
 
   /// Fehlt `role`, ist die Gegenstelle ein Relay.
   factory Hello.fromJson(Map<String, Object?> json) => Hello(
@@ -38,6 +50,14 @@ final class Hello {
           final other => throw FormatException('unbekannte Rolle: $other'),
         },
         device: json['device'] is String ? json['device']! as String : null,
+        // Ältere Gegenstellen kennen keine Fähigkeiten: dann gilt, was die
+        // Rolle verspricht. Unbekannte Fähigkeiten bleiben erhalten.
+        capabilities: json['capabilities'] is List<Object?>
+            ? {
+                for (final c in json['capabilities']! as List<Object?>)
+                  if (c is String) c
+              }
+            : null,
       );
 
   /// Kennung der Server-Instanz. Ändert sie sich (neuer Server, Daten
@@ -54,6 +74,19 @@ final class Hello {
 
   final PeerRole role;
 
+  /// Was die Gegenstelle kann ([capabilityStamps], [capabilityTimeSource],
+  /// künftige unbekannte). Fehlt das Feld in der Antwort, ergibt es sich aus
+  /// der [role]. Der Client richtet sich nach den Fähigkeiten, nicht nach der
+  /// Rolle.
+  final Set<String> capabilities;
+
+  /// Stempelt und bestätigt dauerhaft: Push der Outbox, Neubefüllung, Status
+  /// `pending`.
+  bool get stamps => capabilities.contains(capabilityStamps);
+
+  /// Verlässliche Zeitquelle: Uhrkorrektur nach dieser Gegenstelle.
+  bool get timeSource => capabilities.contains(capabilityTimeSource);
+
   /// Bei [PeerRole.device]: Gerätekennung, zum Schutz vor Sync mit sich
   /// selbst.
   final String? device;
@@ -64,6 +97,7 @@ final class Hello {
         'time': time,
         'maxDrift': maxDrift,
         'role': role.name,
+        'capabilities': capabilities.toList()..sort(),
         if (device != null) 'device': device,
       };
 }

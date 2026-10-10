@@ -176,6 +176,22 @@ final class DeviceTransport implements SyncTransport {
 
   void close() => _http.close();
 
+  /// Teilt der Gegenstelle mit, dass es bei dieser Neues gibt
+  /// (`POST /v1/poke`, ohne Daten). Die Antwort sagt, ob die Gegenstelle ein
+  /// Relay erreicht (`true`) und sich selbst dort bedient, oder nicht
+  /// (`false`) und direkt versorgt werden muss. `null`, wenn sie nicht
+  /// antwortet oder den Hinweis nicht versteht (ältere Version); wirft nie.
+  Future<bool?> poke({Duration timeout = const Duration(seconds: 3)}) async {
+    try {
+      final json = await _call('POST', '/v1/poke', body: const {})
+          .timeout(timeout, onTimeout: () => const <String, Object?>{});
+      final relay = json['relay'];
+      return relay is bool ? relay : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Ob die Gegenstelle innerhalb von [timeout] unter mindestens einer
   /// bekannten Adresse antwortet. Fragt `GET /v1/challenge` (ohne Anmeldung)
   /// an allen Adressen gleichzeitig; das Zertifikat muss zum Fingerabdruck

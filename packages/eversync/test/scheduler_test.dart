@@ -117,9 +117,9 @@ void main() {
     });
   });
 
-  test('empfangene Änderungen lösen keine Runde aus', () {
+  test('empfangene Änderungen lösen ohne afterArrival keine Runde aus', () {
     fakeAsync((async) {
-      final t = Setup(async);
+      final t = Setup(async, schedule: const SyncSchedule(afterArrival: null));
       t.scheduler.start();
       async.flushMicrotasks();
       t.runs.clear();
@@ -315,6 +315,124 @@ void main() {
       expect(run?.ok, isTrue);
       expect(a.replica.pending(), completion(isEmpty));
       async.flushMicrotasks();
+    });
+  });
+
+  test('teilweiser Erfolg: kein Fehler, aber kurze Wiederholung', () {
+    fakeAsync((async) {
+      final t = Setup(async);
+      var outcome = SyncOutcome.partial;
+      final scheduler = SyncScheduler(
+        replica: t.device.replica,
+        outcomeJobs: [() async => outcome],
+        schedule: const SyncSchedule(afterLocalChange: null),
+      );
+      final runs = <SyncRun>[];
+      scheduler.runs.listen(runs.add);
+      scheduler.start();
+      async.flushMicrotasks();
+      expect(runs.single.ok, isTrue);
+      expect(runs.single.partial, isTrue);
+      expect(scheduler.failures, 0);
+
+      // Wiederholung nach retryBase (15 s), danach doppelt so lange.
+      async.elapse(s * 14);
+      expect(runs, hasLength(1));
+      async.elapse(s);
+      expect([for (final r in runs) r.reason],
+          [SyncReason.start, SyncReason.retry]);
+      async.elapse(s * 29);
+      expect(runs, hasLength(2));
+      async.elapse(s);
+      expect(runs, hasLength(3));
+
+      // Alles erreicht: wieder das normale Intervall.
+      outcome = SyncOutcome.done;
+      async.elapse(s * 60);
+      expect(runs.last.partial, isFalse);
+      final before = runs.length;
+      async.elapse(min * 5 - s);
+      expect(runs, hasLength(before));
+      async.elapse(s);
+      expect(runs.last.reason, SyncReason.interval);
+      scheduler.close();
+      async.flushMicrotasks();
+    });
+  });
+
+  group('neu empfangene Änderungen', () {
+    test('lösen nach afterArrival eine Runde aus, Duplikate nicht', () {
+      fakeAsync((async) {
+        final t = Setup(async,
+            schedule: const SyncSchedule(
+                onStart: false,
+                afterLocalChange: null,
+                foregroundInterval: null));
+        t.scheduler.start();
+        async.flushMicrotasks();
+
+        // Eine Änderung eines anderen Geräts kommt an.
+        final c = t.other.replica.set('sessions', 's1', {'note': 'x'});
+        async.flushMicrotasks();
+        late Change change;
+        c.then((v) => change = v);
+        async.flushMicrotasks();
+        t.device.replica.receive([change]);
+        async.flushMicrotasks();
+        async.elapse(s * 1 - const Duration(milliseconds: 1));
+        expect(t.runs, isEmpty);
+        async.elapse(const Duration(milliseconds: 1));
+        expect(t.reasons, [SyncReason.arrival]);
+
+        // Dieselbe Änderung noch einmal: nichts Neues, keine Runde.
+        t.device.replica.receive([change]);
+        async.flushMicrotasks();
+        async.elapse(s * 10);
+        expect(t.runs, hasLength(1));
+      });
+    });
+
+    test('mehrere Ankünfte kurz hintereinander ergeben eine Runde', () {
+      fakeAsync((async) {
+        final t = Setup(async,
+            schedule: const SyncSchedule(
+                onStart: false,
+                afterLocalChange: null,
+                foregroundInterval: null));
+        t.scheduler.start();
+        final changes = <Change>[];
+        for (var i = 0; i < 3; i++) {
+          t.other.replica
+              .set('sessions', 's$i', {'note': '$i'}).then(changes.add);
+        }
+        async.flushMicrotasks();
+        for (final c in changes) {
+          t.device.replica.receive([c]);
+          async.flushMicrotasks();
+          async.elapse(const Duration(milliseconds: 300));
+        }
+        async.elapse(s * 5);
+        expect(t.reasons, [SyncReason.arrival]);
+      });
+    });
+
+    test('afterArrival null schaltet es ab', () {
+      fakeAsync((async) {
+        final t = Setup(async,
+            schedule: const SyncSchedule(
+                onStart: false,
+                afterLocalChange: null,
+                afterArrival: null,
+                foregroundInterval: null));
+        t.scheduler.start();
+        late Change change;
+        t.other.replica
+            .set('sessions', 's1', {'note': 'x'}).then((c) => change = c);
+        async.flushMicrotasks();
+        t.device.replica.receive([change]);
+        async.elapse(s * 10);
+        expect(t.runs, isEmpty);
+      });
     });
   });
 }

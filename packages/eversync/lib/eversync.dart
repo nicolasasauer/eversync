@@ -28,6 +28,8 @@ export 'src/protocol.dart'
         PushResult,
         Rejection,
         SyncBackend,
+        capabilityStamps,
+        capabilityTimeSource,
         maxBatchSize,
         protocolVersion;
 export 'src/relay.dart' show Relay, RelayStorage, RelayStore, RelayTransaction;
@@ -42,7 +44,14 @@ export 'src/replica.dart'
         internalCollection,
         internalRecordCollections;
 export 'src/scheduler.dart'
-    show SyncJob, SyncReason, SyncRun, SyncSchedule, SyncScheduler;
+    show
+        SyncJob,
+        SyncOutcome,
+        SyncOutcomeJob,
+        SyncReason,
+        SyncRun,
+        SyncSchedule,
+        SyncScheduler;
 export 'src/schema.dart'
     show Collection, CollectionKind, Field, FieldRule, SyncSchema;
 export 'src/store.dart' show MemoryStore, StoreTransaction, SyncStore;

@@ -155,8 +155,22 @@ final class Replica {
   /// betroffenen Daten neu.
   Stream<ReplicaUpdate> get updates => _updates.stream;
 
+  final StreamController<int> _arrivals = StreamController<int>.broadcast();
+
+  /// Meldet nach jedem festgeschriebenen [receive], das **neue** Änderungen
+  /// ins Protokoll gebracht hat, wie viele es waren. Anders als [updates]
+  /// auch dann, wenn die Änderungen den sichtbaren Zustand nicht ändern
+  /// (z. B. eine verlierende LWW-Änderung oder eine in Quarantäne): Sie sind
+  /// für andere Gegenstellen trotzdem neu und müssen weitergereicht werden.
+  /// Bereits bekannte Änderungen (Duplikate, nachgetragene Stempel) melden
+  /// nichts, deshalb endet jede Weiterleitung nach einem Durchlauf.
+  Stream<int> get arrivals => _arrivals.stream;
+
   /// Beendet den Änderungs-Stream.
-  Future<void> close() => _updates.close();
+  Future<void> close() async {
+    await _updates.close();
+    await _arrivals.close();
+  }
 
   /// Führt eine Transaktion aus, merkt sich die geänderten Datensätze und
   /// meldet sie nach dem Festschreiben.
@@ -361,7 +375,16 @@ final class Replica {
   Future<ReceiveResult> receive(
     Iterable<Change> changes, {
     Map<String, String?> meta = const {},
-  }) {
+  }) async {
+    final result = await _receive(changes, meta);
+    if (result.accepted.isNotEmpty && !_arrivals.isClosed) {
+      _arrivals.add(result.accepted.length);
+    }
+    return result;
+  }
+
+  Future<ReceiveResult> _receive(
+      Iterable<Change> changes, Map<String, String?> meta) {
     final batch = List.of(changes);
     return _mutate(remote: true, (tx) async {
       final accepted = <String>[];
