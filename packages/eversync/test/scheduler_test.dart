@@ -117,9 +117,9 @@ void main() {
     });
   });
 
-  test('empfangene Änderungen lösen keine Runde aus', () {
+  test('empfangene Änderungen lösen ohne afterArrival keine Runde aus', () {
     fakeAsync((async) {
-      final t = Setup(async);
+      final t = Setup(async, schedule: const SyncSchedule(afterArrival: null));
       t.scheduler.start();
       async.flushMicrotasks();
       t.runs.clear();
@@ -357,6 +357,82 @@ void main() {
       expect(runs.last.reason, SyncReason.interval);
       scheduler.close();
       async.flushMicrotasks();
+    });
+  });
+
+  group('neu empfangene Änderungen', () {
+    test('lösen nach afterArrival eine Runde aus, Duplikate nicht', () {
+      fakeAsync((async) {
+        final t = Setup(async,
+            schedule: const SyncSchedule(
+                onStart: false,
+                afterLocalChange: null,
+                foregroundInterval: null));
+        t.scheduler.start();
+        async.flushMicrotasks();
+
+        // Eine Änderung eines anderen Geräts kommt an.
+        final c = t.other.replica.set('sessions', 's1', {'note': 'x'});
+        async.flushMicrotasks();
+        late Change change;
+        c.then((v) => change = v);
+        async.flushMicrotasks();
+        t.device.replica.receive([change]);
+        async.flushMicrotasks();
+        async.elapse(s * 1 - const Duration(milliseconds: 1));
+        expect(t.runs, isEmpty);
+        async.elapse(const Duration(milliseconds: 1));
+        expect(t.reasons, [SyncReason.arrival]);
+
+        // Dieselbe Änderung noch einmal: nichts Neues, keine Runde.
+        t.device.replica.receive([change]);
+        async.flushMicrotasks();
+        async.elapse(s * 10);
+        expect(t.runs, hasLength(1));
+      });
+    });
+
+    test('mehrere Ankünfte kurz hintereinander ergeben eine Runde', () {
+      fakeAsync((async) {
+        final t = Setup(async,
+            schedule: const SyncSchedule(
+                onStart: false,
+                afterLocalChange: null,
+                foregroundInterval: null));
+        t.scheduler.start();
+        final changes = <Change>[];
+        for (var i = 0; i < 3; i++) {
+          t.other.replica
+              .set('sessions', 's$i', {'note': '$i'}).then(changes.add);
+        }
+        async.flushMicrotasks();
+        for (final c in changes) {
+          t.device.replica.receive([c]);
+          async.flushMicrotasks();
+          async.elapse(const Duration(milliseconds: 300));
+        }
+        async.elapse(s * 5);
+        expect(t.reasons, [SyncReason.arrival]);
+      });
+    });
+
+    test('afterArrival null schaltet es ab', () {
+      fakeAsync((async) {
+        final t = Setup(async,
+            schedule: const SyncSchedule(
+                onStart: false,
+                afterLocalChange: null,
+                afterArrival: null,
+                foregroundInterval: null));
+        t.scheduler.start();
+        late Change change;
+        t.other.replica
+            .set('sessions', 's1', {'note': 'x'}).then((c) => change = c);
+        async.flushMicrotasks();
+        t.device.replica.receive([change]);
+        async.elapse(s * 10);
+        expect(t.runs, isEmpty);
+      });
     });
   });
 }

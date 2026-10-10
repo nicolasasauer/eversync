@@ -9,6 +9,7 @@ final class SyncSchedule {
   const SyncSchedule({
     this.onStart = true,
     this.afterLocalChange = const Duration(seconds: 2),
+    this.afterArrival = const Duration(seconds: 1),
     this.foregroundInterval = const Duration(minutes: 5),
     this.retryBase = const Duration(seconds: 15),
     this.backgroundInterval = const Duration(minutes: 30),
@@ -23,6 +24,13 @@ final class SyncSchedule {
   /// Wartezeit nach einer eigenen Änderung (entprellt: mehrere Änderungen
   /// kurz hintereinander ergeben eine Runde). `null` schaltet das ab.
   final Duration? afterLocalChange;
+
+  /// Wartezeit nach **neu** empfangenen Änderungen (von einer Gegenstelle
+  /// geholt oder von einem Gerät geschickt), bis sie weitergereicht werden.
+  /// So wandert eine Änderung entlang einer Kette von Geräten in Sekunden
+  /// statt in Intervallen. Duplikate lösen nichts aus, die Weitergabe endet
+  /// also. `null` schaltet das ab.
+  final Duration? afterArrival;
 
   /// Abstand der regelmäßigen Runden, solange die App im Vordergrund ist.
   /// `null` schaltet das ab.
@@ -80,6 +88,7 @@ final class SyncRun {
 enum SyncReason {
   start,
   localChange,
+  arrival,
   interval,
   retry,
   resume,
@@ -117,6 +126,10 @@ typedef SyncOutcomeJob = Future<SyncOutcome> Function();
 ///
 /// Runden laufen nie gleichzeitig. Kommt während einer Runde ein neuer
 /// Anlass, folgt genau eine weitere Runde direkt danach.
+///
+/// Anlässe sind eigene Änderungen und **neu** empfangene Änderungen
+/// ([SyncSchedule.afterArrival]). Bereits bekannte Änderungen lösen nichts
+/// aus; sonst würden sich zwei Geräte gegenseitig anstoßen.
 final class SyncScheduler {
   SyncScheduler({
     required this.replica,
@@ -139,6 +152,8 @@ final class SyncScheduler {
 
   final _runs = StreamController<SyncRun>.broadcast();
   StreamSubscription<ReplicaUpdate>? _localChanges;
+  StreamSubscription<int>? _arrivals;
+  Timer? _arrivalDebounce;
   Timer? _debounce;
   Timer? _next;
   Future<SyncRun>? _running;
@@ -180,6 +195,7 @@ final class SyncScheduler {
   void pause() {
     _active = false;
     _debounce?.cancel();
+    _arrivalDebounce?.cancel();
     _next?.cancel();
   }
 
@@ -205,13 +221,25 @@ final class SyncScheduler {
     // Abmelden vom Broadcast-Stream ist sofort wirksam, Warten unnötig.
     unawaited(_localChanges?.cancel());
     _localChanges = null;
+    unawaited(_arrivals?.cancel());
+    _arrivals = null;
     await _running;
     await _runs.close();
   }
 
-  void _listen() => _localChanges ??= replica.updates.listen((u) {
-        if (!u.remote) _onLocalChange();
-      });
+  void _listen() {
+    _localChanges ??= replica.updates.listen((u) {
+      if (!u.remote) _onLocalChange();
+    });
+    _arrivals ??= replica.arrivals.listen((_) => _onArrival());
+  }
+
+  void _onArrival() {
+    final delay = schedule.afterArrival;
+    if (!_active || delay == null) return;
+    _arrivalDebounce?.cancel();
+    _arrivalDebounce = Timer(delay, () => _trigger(SyncReason.arrival));
+  }
 
   void _onLocalChange() {
     final delay = schedule.afterLocalChange;
