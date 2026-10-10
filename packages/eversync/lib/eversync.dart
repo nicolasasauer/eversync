@@ -28,6 +28,8 @@ export 'src/protocol.dart'
         PushResult,
         Rejection,
         SyncBackend,
+        capabilityStamps,
+        capabilityTimeSource,
         maxBatchSize,
         protocolVersion;
 export 'src/relay.dart' show Relay, RelayStorage, RelayStore, RelayTransaction;

@@ -224,8 +224,9 @@ final class SyncClient {
     var pulled = 0;
     var refilled = false;
     try {
-      // 1. hello: Rolle und Versatz. Nur ein Relay ist Zeitquelle; bei einem
-      //    Gerät wird der Versatz gemeldet, die Uhr aber nicht korrigiert.
+      // 1. hello: Fähigkeiten und Versatz. Nur eine Zeitquelle (Relay) ist
+      //    maßgeblich; bei einem Gerät wird der Versatz gemeldet, die Uhr
+      //    aber nicht korrigiert.
       final rawBefore = replica.nowMillis() - replica.clockOffset;
       final hello = await transport.hello();
       final rawAfter = replica.nowMillis() - replica.clockOffset;
@@ -233,14 +234,14 @@ final class SyncClient {
         throw ProtocolException(
             0, 'Protokoll ${hello.protocol} statt $protocolVersion');
       }
-      final isRelay = hello.role == PeerRole.relay;
-      if (!isRelay && hello.device == replica.deviceId) {
+      final stamps = hello.stamps;
+      if (!stamps && hello.device == replica.deviceId) {
         throw const ProtocolException(0, 'Sync mit sich selbst');
       }
       final offset = hello.time - (rawBefore + rawAfter) ~/ 2;
       var corrected = false;
       var reset = false;
-      if (isRelay) {
+      if (hello.timeSource) {
         corrected = offset.abs() >= clockOffsetThreshold.inMilliseconds;
         reset = await replica.adjustClock(
           offsetMillis: corrected ? offset : 0,
@@ -260,7 +261,7 @@ final class SyncClient {
       if (await replica.meta(_serverKey) != hello.serverId) {
         await replica.setMeta(_cursorKey, null);
         await replica.setMeta(_pushedKey, null);
-        if (isRelay) {
+        if (stamps) {
           final all = await replica.changes();
           for (var i = 0; i < all.length; i += batchSize) {
             final batch = all.sublist(i, min(i + batchSize, all.length));
@@ -280,7 +281,7 @@ final class SyncClient {
       //    ganze Protokoll ab dem Push-Cursor, damit auch Weitergereichtes
       //    ankommt.
       final rejected = <Rejection>[];
-      if (isRelay) {
+      if (stamps) {
         final outbox = await replica.pending();
         for (var i = 0; i < outbox.length; i += batchSize) {
           final batch = outbox.sublist(i, min(i + batchSize, outbox.length));
@@ -321,7 +322,7 @@ final class SyncClient {
       _emit(_status.copyWith(
         state: rejected.isNotEmpty
             ? SyncState.error
-            : pending > 0 && isRelay
+            : pending > 0 && stamps
                 ? SyncState.pending
                 : SyncState.synced,
         pendingChanges: pending,
