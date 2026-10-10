@@ -131,4 +131,84 @@ void main() {
       expect(client.status.clockOffset, isNonZero);
     });
   });
+
+  group('zugestandene Fähigkeiten (trustedCapabilities)', () {
+    /// Gerät B, das behauptet, zu stempeln und Zeitquelle zu sein.
+    Future<SyncTransport> boastingDevice() async {
+      final b = await Device.create('b');
+      return _OverrideHello(
+          InMemoryTransport.backend(ReplicaPeer(b.replica)),
+          (h) =>
+              _copy(h, capabilities: {capabilityStamps, capabilityTimeSource}));
+    }
+
+    test(
+        'ohne Zugeständnis leert ein Gerät, das Stempeln behauptet, die Outbox',
+        () async {
+      final a = await Device.create('a');
+      await a.replica.set('sessions', 's1', {'note': 'x'});
+      final client =
+          SyncClient(replica: a.replica, transport: await boastingDevice());
+      expect((await client.sync()).ok, isTrue);
+      expect(await a.replica.pending(), isEmpty);
+    });
+
+    test('Gegenstelle behauptet mehr als zugestanden: Outbox bleibt', () async {
+      final a = await Device.create('a');
+      await a.replica.set('sessions', 's1', {'note': 'x'});
+      final client = SyncClient(
+        replica: a.replica,
+        transport: await boastingDevice(),
+        trustedCapabilities: () => const <String>{},
+      );
+      expect((await client.sync()).ok, isTrue);
+      expect(await a.replica.pending(), hasLength(1));
+      expect(client.status.state, SyncState.synced);
+    });
+
+    test('Zeitquelle nicht zugestanden: Uhr bleibt', () async {
+      final server = TestServer();
+      final d = await SyncDevice.create('a', server,
+          clockSkew: const Duration(minutes: 10));
+      final client = SyncClient(
+        replica: d.replica,
+        transport: server.transport(),
+        trustedCapabilities: () => const {capabilityStamps},
+      );
+      await client.sync();
+      expect(client.status.clockCorrected, isFalse);
+      expect(client.status.clockOffset, isNonZero);
+    });
+
+    test('zugestanden und gemeldet: wirkt wie bisher', () async {
+      final server = TestServer();
+      final d = await SyncDevice.create('a', server,
+          clockSkew: const Duration(minutes: 10));
+      await d.replica.set('sessions', 's1', {'note': 'x'});
+      final client = SyncClient(
+        replica: d.replica,
+        transport: server.transport(),
+        trustedCapabilities: () async =>
+            const {capabilityStamps, capabilityTimeSource},
+      );
+      expect((await client.sync()).ok, isTrue);
+      expect(await d.replica.pending(), isEmpty);
+      expect(await d.replica.meta('peer:relay:pushed'), isNull);
+      expect(client.status.clockCorrected, isTrue);
+    });
+
+    test('zugestanden, aber nicht gemeldet: wirkt nicht', () async {
+      final a = await Device.create('a');
+      final b = await Device.create('b');
+      await a.replica.set('sessions', 's1', {'note': 'x'});
+      final client = SyncClient(
+        replica: a.replica,
+        transport: InMemoryTransport.backend(ReplicaPeer(b.replica)),
+        trustedCapabilities: () =>
+            const {capabilityStamps, capabilityTimeSource},
+      );
+      expect((await client.sync()).ok, isTrue);
+      expect(await a.replica.pending(), hasLength(1));
+    });
+  });
 }

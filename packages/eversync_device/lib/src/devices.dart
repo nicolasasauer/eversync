@@ -72,6 +72,14 @@ final class DeviceRecord {
   /// Ob der Eintrag ein Relay ist.
   bool get isRelay => role == relayRole;
 
+  /// Fähigkeiten, die diesem Eintrag zugestanden werden: einem Relay
+  /// Stempeln und Zeitquelle, einem Gerät keine. Der `SyncClient` richtet
+  /// sich nur nach Fähigkeiten, die hier stehen und die die Gegenstelle
+  /// selbst meldet. Später kann der Eintrag sie ausdrücklich tragen.
+  Set<String> get capabilities => isRelay
+      ? const {capabilityStamps, capabilityTimeSource}
+      : const <String>{};
+
   Map<String, Object?> toFields() => {
         'certificate': certificatePem,
         'deviceId': deviceId,

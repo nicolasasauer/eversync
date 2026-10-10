@@ -171,6 +171,7 @@ final class SyncClient {
     this.peer = 'relay',
     this.batchSize = maxBatchSize,
     this.clockOffsetThreshold = const Duration(minutes: 1),
+    this.trustedCapabilities,
     Backoff? backoff,
   }) : backoff = backoff ?? Backoff() {
     if (batchSize < 1 || batchSize > maxBatchSize) {
@@ -189,6 +190,14 @@ final class SyncClient {
 
   /// Ab diesem Versatz zur Serverzeit wird die HLC korrigiert.
   final Duration clockOffsetThreshold;
+
+  /// Fähigkeiten, die dieser Gegenstelle zugestanden werden, vor jeder Runde
+  /// neu erfragt (z. B. aus der Geräteliste). Wirksam ist nur, was die
+  /// Gegenstelle in `hello` meldet **und** hier zugestanden wird. Behauptet
+  /// eine Gegenstelle mehr (etwa [capabilityStamps]), leert sie nicht die
+  /// Outbox und stellt nicht die Uhr. `null`: alles, was die Gegenstelle
+  /// meldet (die App hat sie selbst als Relay eingetragen).
+  final FutureOr<Set<String>> Function()? trustedCapabilities;
 
   final Backoff backoff;
 
@@ -234,14 +243,17 @@ final class SyncClient {
         throw ProtocolException(
             0, 'Protokoll ${hello.protocol} statt $protocolVersion');
       }
-      final stamps = hello.stamps;
+      final trusted = await trustedCapabilities?.call();
+      bool has(String c) =>
+          hello.capabilities.contains(c) && (trusted?.contains(c) ?? true);
+      final stamps = has(capabilityStamps);
       if (!stamps && hello.device == replica.deviceId) {
         throw const ProtocolException(0, 'Sync mit sich selbst');
       }
       final offset = hello.time - (rawBefore + rawAfter) ~/ 2;
       var corrected = false;
       var reset = false;
-      if (hello.timeSource) {
+      if (has(capabilityTimeSource)) {
         corrected = offset.abs() >= clockOffsetThreshold.inMilliseconds;
         reset = await replica.adjustClock(
           offsetMillis: corrected ? offset : 0,
