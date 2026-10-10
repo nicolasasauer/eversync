@@ -74,7 +74,7 @@ Restfall: B kann A nicht anwählen, A aber B (B hinter NAT, A nicht). Dann bekom
 | Datei | Änderung |
 | --- | --- |
 | `packages/eversync_device/lib/src/client.dart` | `DeviceTransport.isReachable({Duration timeout})`: `GET /v1/challenge` über alle bekannten Adressen, Gesamtzeit begrenzt, wirft nie. Dazu überschreibbare Zeiten in `_PinnedHttp` (heute fest 5 s und 15 s), damit Tests ohne lange Wartezeit laufen |
-| `packages/eversync_device/lib/src/mesh.dart` | `MeshRoute` (`relay`, `p2p`, `none`), `MeshRound` (Weg, Berichte je Fingerabdruck, `ok`), `syncRound()`, Konstruktorwerte `relayProbeTimeout` (Standard 3 s), `peerFallbackTtl` und `transportFor` (nur für Tests) sowie Getter `lastRoute` samt Stream `routes` für die Oberfläche. `job` nutzt `syncRound()` |
+| `packages/eversync_device/lib/src/mesh.dart` | `MeshRoute` (`relay`, `p2p`, `none`), `MeshRound` (Weg, Berichte je Fingerabdruck, `ok`), `syncRound()`, Konstruktorwerte `probeTimeout` (Standard 3 s), `peerFallbackTtl` und `transportFor` (nur für Tests) sowie Getter `lastRoute` samt Stream `routes` für die Oberfläche. `job` nutzt `syncRound()` |
 | `packages/eversync_device/lib/src/server.dart` | Rückruf bei jeder authentifizierten Sync-Anfrage (Fingerabdruck des Anfragenden) |
 | `packages/eversync_device/lib/eversync_device.dart` | Neue Typen exportieren |
 | `docs/KONZEPT.md` | Abschnitt 6 (Mesh-Modus): Regel „Relay zuerst, sonst p2p“; Abschnitt 10: Stand. Offene Punkte (Uhren) mit Verweis |
@@ -131,3 +131,6 @@ Bestehende Tests (`syncAll()`, Ablauf 1–3, Relay-Tests) laufen unverändert we
 - **Hinweis „ohne Relay“ als Kopfzeile `x-eversync-fallback`.** Nur Runden im Rückfall senden sie, Proben und Runden mit Relay nicht. Sonst würden sich zwei Geräte mit Relay gegenseitig in ihre Runden ziehen.
 - **Probe für stille Geräte alle 30 Minuten** (`silentPeerProbe`), getrennt von den 10 Minuten für Geräte, die sich gemeldet haben (`peerFallbackTtl`). Nach dem Start wird jedes Gerät einmal direkt versucht.
 - **Neues, leeres Relay:** Es kennt die Geräte nicht mehr, die Runde scheitert (Gerät behält alle Daten). Nach neuer Kopplung lädt das Gerät sein ganzes Protokoll hoch.
+- **Prüfung parallel, Geräte vorab geprüft (10.10.2026, auf Anmerkung in der PR).** Relays werden gleichzeitig angefragt, ebenso die Geräte vor ihrer Runde (`probeTimeout`, früher `relayProbeTimeout`). Nach einer Relay-Runde fällt die erste Runde ohne Relay um bis zu zwei Fristen länger aus; danach prüft jede Runde Relays und Geräte gleichzeitig. Die Runden selbst laufen weiter nacheinander, weil die `Replica` keine gleichzeitigen Schreibvorgänge serialisiert.
+- **Auftrag im p2p-Weg erfolgreich, sobald mindestens ein Gerät erreicht wurde** (vorher: jedes). So bleibt A in der Kette A – B – C nicht dauerhaft im Fehlerstatus. Ein einzelnes ausgeschaltetes Gerät holt später über seinen Cursor nach.
+- **Testhaken `canReach`** in `DeviceMesh.start` simuliert fehlende Verbindungen zu einzelnen Gegenstellen (nur für Tests).

@@ -37,8 +37,10 @@ final class MeshRound {
   final Map<String, SyncReport> reports;
 
   /// Ob der Auftrag als erfolgreich gilt: Ein Relay wurde synchronisiert,
-  /// oder (ohne Relay-Weg) jede versuchte direkte Runde war erfolgreich.
-  /// Ein Relay-Ausfall bei funktionierendem p2p ist also kein Fehler.
+  /// oder (ohne Relay-Weg) mindestens eine direkte Runde war erfolgreich.
+  /// Ein Relay-Ausfall bei funktionierendem p2p ist also kein Fehler, und
+  /// ein ausgeschaltetes Gerät lässt die Runde nicht scheitern, solange ein
+  /// anderes erreicht wurde (es holt später über seinen Cursor nach).
   final bool ok;
 }
 
@@ -56,7 +58,7 @@ final class DeviceMesh {
     this._addresses,
     this.server,
     this._now,
-    this.relayProbeTimeout,
+    this.probeTimeout,
     this.peerFallbackTtl,
     this.silentPeerProbe,
     this._canReach,
@@ -77,7 +79,7 @@ final class DeviceMesh {
     Future<List<String>> Function(int port)? addresses,
     int Function()? clock,
     Random? random,
-    Duration relayProbeTimeout = const Duration(seconds: 3),
+    Duration probeTimeout = const Duration(seconds: 3),
     Duration peerFallbackTtl = const Duration(minutes: 10),
     Duration silentPeerProbe = const Duration(minutes: 30),
     bool Function(String fingerprint)? canReach,
@@ -100,7 +102,7 @@ final class DeviceMesh {
       addresses ?? (p) => localAddresses(p),
       server,
       clock ?? (() => DateTime.now().millisecondsSinceEpoch),
-      relayProbeTimeout,
+      probeTimeout,
       peerFallbackTtl,
       silentPeerProbe,
       canReach,
@@ -116,9 +118,9 @@ final class DeviceMesh {
   final DeviceServer server;
   final int Function() _now;
 
-  /// Wie lange ein Relay auf `GET /v1/challenge` antworten darf, bevor
-  /// [syncRound] es für diese Runde übergeht.
-  final Duration relayProbeTimeout;
+  /// Wie lange ein Relay oder Gerät auf `GET /v1/challenge` antworten darf,
+  /// bevor [syncRound] es für diese Runde übergeht.
+  final Duration probeTimeout;
 
   /// Wie lange ein Gerät, das zuletzt selbst ohne Relay angefragt hat
   /// ([fallbackHeader]), weiter in den direkten Runden bleibt, auch wenn
@@ -230,14 +232,20 @@ final class DeviceMesh {
 
   /// Eine Runde nach der Regel „Relay zuerst, sonst direkt“.
   ///
-  /// 1. Jedes Relay der Geräteliste wird kurz angefragt
-  ///    ([relayProbeTimeout]); die erreichbaren werden synchronisiert.
+  /// 1. Jedes Relay der Geräteliste wird kurz angefragt ([probeTimeout]),
+  ///    alle gleichzeitig; die erreichbaren werden synchronisiert.
   /// 2. War mindestens eine Relay-Runde erfolgreich, laufen Geräte nur noch
   ///    mit, wenn sie zuletzt selbst ohne Relay angefragt haben
   ///    ([peerFallbackTtl]) oder lange nichts von ihnen kam
   ///    ([silentPeerProbe]).
   /// 3. Sonst wird mit allen Geräten direkt synchronisiert und ihnen
   ///    mitgeteilt, dass dieses Gerät gerade kein Relay erreicht.
+  ///
+  /// Auch jedes Gerät wird vor seiner Runde kurz angefragt. Die Anfragen
+  /// laufen gleichzeitig; liegt die letzte Runde nicht über das Relay, schon
+  /// zusammen mit denen der Relays. Nicht erreichbare Gegenstellen halten die
+  /// Runde so höchstens um [probeTimeout] auf (nach einer Relay-Runde, die
+  /// jetzt ausfällt, einmalig um zweimal).
   ///
   /// Das Relay lädt per Outbox alles hoch, was nur direkt weitergereicht
   /// wurde; beim Rückfall holt der Push-Cursor je Gerät nach, was in der
@@ -254,12 +262,26 @@ final class DeviceMesh {
     ];
     final reports = <String, SyncReport>{};
 
+    final probes = <String, Future<bool>>{};
+    Future<bool> probe(String fp) => probes.putIfAbsent(fp, () {
+          _client(fp); // legt den Transport an
+          if (_canReach?.call(fp) == false) return Future.value(false);
+          return _clients[fp]!.$2.isReachable(timeout: probeTimeout);
+        });
+    for (final relay in relays) {
+      unawaited(probe(relay.fingerprint));
+    }
+    // Läuft die Runde vermutlich im Rückfall, die Geräte gleich mitprüfen.
+    if (_lastRoute != MeshRoute.relay) {
+      for (final d in devices) {
+        unawaited(probe(d.fingerprint));
+      }
+    }
+
     var relayOk = false;
     for (final relay in relays) {
       final fp = relay.fingerprint;
-      _client(fp); // legt den Transport an
-      if (_canReach?.call(fp) == false ||
-          !await _clients[fp]!.$2.isReachable(timeout: relayProbeTimeout)) {
+      if (!await probe(fp)) {
         reports[fp] = const SyncReport(
             ok: false, error: PeerUnreachable('Relay antwortet nicht'));
         continue;
@@ -285,13 +307,19 @@ final class DeviceMesh {
         if (needed || due) targets.add(d);
       }
     }
+    final reachable =
+        await Future.wait([for (final d in targets) probe(d.fingerprint)]);
     final deviceReports = <String, SyncReport>{};
-    for (final d in targets) {
-      _client(d.fingerprint);
-      _clients[d.fingerprint]!.$2.announceFallback = !relayOk;
-      final report = await syncWith(d.fingerprint);
-      deviceReports[d.fingerprint] = report;
-      if (relayOk) _lastDirect[d.fingerprint] = now;
+    for (var i = 0; i < targets.length; i++) {
+      final fp = targets[i].fingerprint;
+      if (relayOk) _lastDirect[fp] = now;
+      if (!reachable[i]) {
+        deviceReports[fp] = const SyncReport(
+            ok: false, error: PeerUnreachable('Gerät antwortet nicht'));
+        continue;
+      }
+      _clients[fp]!.$2.announceFallback = !relayOk;
+      deviceReports[fp] = await syncWith(fp);
     }
     reports.addAll(deviceReports);
     _dropRemovedClients(all);
@@ -303,7 +331,7 @@ final class DeviceMesh {
             : MeshRoute.p2p;
     final ok = relayOk ||
         (devices.isNotEmpty
-            ? deviceReports.values.every((r) => r.ok)
+            ? deviceReports.values.any((r) => r.ok)
             : relays.isEmpty);
     _lastRoute = route;
     if (!_routes.isClosed) _routes.add(route);
@@ -311,9 +339,10 @@ final class DeviceMesh {
   }
 
   /// Auftrag für den [SyncScheduler]: eine Runde nach [syncRound]. Ein
-  /// Relay-Ausfall bei funktionierendem p2p zählt nicht als Fehler; ist
-  /// nichts erreichbar, greift die wachsende Pause des Planers (höchstens
-  /// bis zum Intervall).
+  /// Relay-Ausfall bei funktionierendem p2p zählt nicht als Fehler, ebenso
+  /// wenig ein einzelnes unerreichbares Gerät, solange ein anderes erreicht
+  /// wurde. Ist nichts erreichbar, greift die wachsende Pause des Planers
+  /// (höchstens bis zum Intervall).
   SyncJob get job => () async => (await syncRound()).ok;
 
   /// Der Weg der letzten Runde (`null` vor der ersten).

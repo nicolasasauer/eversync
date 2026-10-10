@@ -31,7 +31,7 @@ final class Node {
   static Future<Node> start(
     String name, {
     String app = bachelor,
-    Duration relayProbeTimeout = const Duration(milliseconds: 500),
+    Duration probeTimeout = const Duration(milliseconds: 500),
     Duration silentPeerProbe = const Duration(days: 1),
   }) async {
     final replica = await Replica.open(
@@ -46,7 +46,7 @@ final class Node {
       name: name,
       bindAddress: InternetAddress.loopbackIPv4,
       addresses: (port) async => ['127.0.0.1:$port'],
-      relayProbeTimeout: relayProbeTimeout,
+      probeTimeout: probeTimeout,
       silentPeerProbe: silentPeerProbe,
     );
     return Node._(name, replica, mesh);

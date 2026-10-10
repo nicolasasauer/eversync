@@ -19,11 +19,11 @@ void main() {
   final sockets = <ServerSocket>[];
 
   Future<Node> node(String name,
-      {Duration relayProbeTimeout = const Duration(seconds: 3),
+      {Duration probeTimeout = const Duration(seconds: 3),
       Duration silentPeerProbe = const Duration(minutes: 30),
       bool Function(String fingerprint)? canReach}) async {
     final n = await Node.start(name,
-        relayProbeTimeout: relayProbeTimeout,
+        probeTimeout: probeTimeout,
         silentPeerProbe: silentPeerProbe,
         canReach: canReach);
     nodes.add(n);
@@ -98,6 +98,25 @@ void main() {
       expect(round.ok, isFalse);
       expect(await a.mesh.job(), isFalse);
     });
+
+    test('ein Gerät aus, ein anderes erreicht: Runde gilt als erfolgreich',
+        () async {
+      final a = await node('laptop');
+      final b = await node('handy');
+      final c = await node('tablet');
+      await pair(a, b);
+      await pair(a, c);
+      await a.mesh.syncAll();
+      await c.mesh.close();
+      nodes.remove(c);
+      await a.replica.set('lectures', 'l1', {'name': 'Analysis'});
+      final round = await a.mesh.syncRound();
+      expect(round.route, MeshRoute.p2p);
+      expect(round.reports[c.fingerprint]!.ok, isFalse);
+      expect(round.reports[b.fingerprint]!.ok, isTrue);
+      expect(round.ok, isTrue);
+      expect(await b.lecture('l1'), {'name': 'Analysis'});
+    });
   });
 
   group('Relay zuerst', () {
@@ -127,8 +146,8 @@ void main() {
 
     test('Relay antwortet nicht (hängt): nach der Frist Rückfall auf p2p',
         () async {
-      final a = await node('laptop',
-          relayProbeTimeout: const Duration(milliseconds: 300));
+      final a =
+          await node('laptop', probeTimeout: const Duration(milliseconds: 300));
       final b = await node('handy');
       final r = await node('pi');
       await pair(a, b);
@@ -154,8 +173,8 @@ void main() {
     });
 
     test('Relay aus und kein Gerät: Weg none, Auftrag scheitert', () async {
-      final a = await node('laptop',
-          relayProbeTimeout: const Duration(milliseconds: 300));
+      final a =
+          await node('laptop', probeTimeout: const Duration(milliseconds: 300));
       final r = await node('pi');
       await pair(a, r);
       await markRelay(a, r);
@@ -168,8 +187,8 @@ void main() {
 
     test('Relay wieder erreichbar: nächste Runde läuft wieder darüber',
         () async {
-      final a = await node('laptop',
-          relayProbeTimeout: const Duration(milliseconds: 300));
+      final a =
+          await node('laptop', probeTimeout: const Duration(milliseconds: 300));
       final b = await node('handy');
       final r = await node('pi');
       await pair(a, b);
@@ -261,6 +280,57 @@ void main() {
     });
   });
 
+  group('Latenz bei toten Gegenstellen', () {
+    test('mehrere hängende Relays und Geräte: Runde dauert etwa eine Frist',
+        () async {
+      final a =
+          await node('laptop', probeTimeout: const Duration(milliseconds: 500));
+      final live = await node('handy');
+      await pair(a, live);
+      final hanging = <ServerSocket>[];
+      final held = <Socket>[];
+      Future<DeviceRecord> fake(String name, String role) async {
+        final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+        sockets.add(socket);
+        hanging.add(socket);
+        socket.listen(held.add);
+        final identity = identityFor('fake-$name');
+        return DeviceRecord(
+          fingerprint: identity.fingerprint,
+          certificatePem: identity.certificatePem,
+          deviceId: 'fake-$name',
+          name: name,
+          addresses: ['127.0.0.1:${socket.port}'],
+          role: role,
+        );
+      }
+
+      for (final (name, role) in [
+        ('relay1', relayRole),
+        ('relay2', relayRole),
+        ('relay3', relayRole),
+        ('tot1', deviceRole),
+        ('tot2', deviceRole),
+      ]) {
+        await writeDeviceIfChanged(a.replica, await fake(name, role));
+      }
+
+      await a.replica.set('lectures', 'l1', {'name': 'Analysis'});
+      final watch = Stopwatch()..start();
+      final round = await a.mesh.syncRound();
+      // Ohne gleichzeitige Prüfung wären es 5 × 0,5 s = 2,5 s allein für die
+      // Prüfungen.
+      expect(watch.elapsed, lessThan(const Duration(milliseconds: 1800)));
+      expect(round.route, MeshRoute.p2p);
+      expect(round.ok, isTrue);
+      expect(round.reports.length, 6);
+      expect(await live.lecture('l1'), {'name': 'Analysis'});
+      for (final s in held) {
+        s.destroy();
+      }
+    });
+  });
+
   group('Kette ohne direkte Verbindung', () {
     test(
         'A – B – C, nur C erreicht das Relay: Änderungen laufen in beide Richtungen',
@@ -313,6 +383,72 @@ void main() {
       }
       expect(await a.lecture('r1'), {'name': 'über das Relay'});
       expect(await r.lecture('a1'), {'name': 'von A'});
+      // A erreicht C nie, aber B: Der Auftrag gilt trotzdem als erfolgreich.
+      expect(await a.mesh.job(), isTrue);
+    });
+  });
+
+  group('Stern ohne Verbindung zwischen B und C', () {
+    // A erreicht B und C, B und C erreichen nur A.
+    late Map<String, Set<String>> reach;
+    late Map<String, String> names;
+    bool Function(String) filter(String me) =>
+        (fp) => reach[me]!.contains(names[fp]);
+
+    Future<(Node, Node, Node)> star() async {
+      reach = {
+        'laptop': {'handy', 'tablet'},
+        'handy': {'laptop'},
+        'tablet': {'laptop'},
+      };
+      names = {};
+      final a = await node('laptop', canReach: filter('laptop'));
+      final b = await node('handy', canReach: filter('handy'));
+      final c = await node('tablet', canReach: filter('tablet'));
+      for (final n in [a, b, c]) {
+        names[n.fingerprint] = n.name;
+      }
+      await pair(a, b);
+      await pair(a, c);
+      await b.mesh.syncAll(); // B und C kennen einander jetzt aus der Liste
+      return (a, b, c);
+    }
+
+    test('jede Änderung erreicht beide, über A als Brücke', () async {
+      final (a, b, c) = await star();
+      await a.replica.set('lectures', 'a1', {'name': 'von A'});
+      await b.replica.set('lectures', 'b1', {'name': 'von B'});
+      await c.replica.set('lectures', 'c1', {'name': 'von C'});
+
+      for (final n in [b, c, a, b, c]) {
+        await n.mesh.syncRound();
+      }
+      final reference = await a.replica.snapshot();
+      expect(await b.replica.snapshot(), reference);
+      expect(await c.replica.snapshot(), reference);
+      expect(await b.lecture('c1'), {'name': 'von C'});
+      expect(await c.lecture('b1'), {'name': 'von B'});
+    });
+
+    test('ein erreichtes Gerät hält die Runde nicht von den anderen ab',
+        () async {
+      final (a, b, c) = await star();
+      // C ist gerade nicht erreichbar (z. B. ausgeschaltet).
+      reach['laptop']!.remove('tablet');
+      await a.replica.set('lectures', 'l1', {'name': 'Analysis'});
+      final first = await a.mesh.syncRound();
+      expect(first.ok, isTrue, reason: 'B wurde erreicht');
+      expect(first.reports[b.fingerprint]!.ok, isTrue);
+      expect(first.reports[c.fingerprint]!.ok, isFalse);
+      expect(await b.lecture('l1'), {'name': 'Analysis'});
+      expect(await c.lecture('l1'), isNull);
+
+      // C ist wieder da: Die nächste Runde versucht es erneut und holt nach,
+      // obwohl die vorige Runde als erfolgreich galt.
+      reach['laptop']!.add('tablet');
+      final second = await a.mesh.syncRound();
+      expect(second.reports[c.fingerprint]!.ok, isTrue);
+      expect(await c.lecture('l1'), {'name': 'Analysis'});
     });
   });
 }
