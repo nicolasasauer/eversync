@@ -28,6 +28,7 @@ final class MeshRound {
     required this.route,
     required this.reports,
     required this.ok,
+    required this.complete,
   });
 
   final MeshRoute route;
@@ -42,6 +43,11 @@ final class MeshRound {
   /// ein ausgeschaltetes Gerät lässt die Runde nicht scheitern, solange ein
   /// anderes erreicht wurde (es holt später über seinen Cursor nach).
   final bool ok;
+
+  /// Ob außerdem keine versuchte direkte Runde gescheitert ist. `ok` und nicht
+  /// `complete` heißt: Es ging etwas durch, aber ein Gerät wurde nicht
+  /// erreicht. Ein Relay-Ausfall bei funktionierendem p2p ist vollständig.
+  final bool complete;
 }
 
 /// Ein Gerät im Verbund der eigenen Geräte: Server für die anderen,
@@ -335,7 +341,9 @@ final class DeviceMesh {
             : relays.isEmpty);
     _lastRoute = route;
     if (!_routes.isClosed) _routes.add(route);
-    return MeshRound(route: route, reports: reports, ok: ok);
+    final complete = ok && (relayOk || deviceReports.values.every((r) => r.ok));
+    return MeshRound(
+        route: route, reports: reports, ok: ok, complete: complete);
   }
 
   /// Auftrag für den [SyncScheduler]: eine Runde nach [syncRound]. Ein
@@ -344,6 +352,16 @@ final class DeviceMesh {
   /// wurde. Ist nichts erreichbar, greift die wachsende Pause des Planers
   /// (höchstens bis zum Intervall).
   SyncJob get job => () async => (await syncRound()).ok;
+
+  /// Wie [job], aber mit Zwischenstufe: Wurde ein Gerät nicht erreicht,
+  /// obwohl andere Gegenstellen durchkamen, meldet der Auftrag
+  /// [SyncOutcome.partial], und der Planer wiederholt nach kurzer Pause statt
+  /// erst im Intervall. Für `SyncScheduler(outcomeJobs: [mesh.outcomeJob])`.
+  SyncOutcomeJob get outcomeJob => () async {
+        final round = await syncRound();
+        if (!round.ok) return SyncOutcome.failed;
+        return round.complete ? SyncOutcome.done : SyncOutcome.partial;
+      };
 
   /// Der Weg der letzten Runde (`null` vor der ersten).
   MeshRoute? get lastRoute => _lastRoute;

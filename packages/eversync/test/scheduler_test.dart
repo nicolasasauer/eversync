@@ -317,4 +317,46 @@ void main() {
       async.flushMicrotasks();
     });
   });
+
+  test('teilweiser Erfolg: kein Fehler, aber kurze Wiederholung', () {
+    fakeAsync((async) {
+      final t = Setup(async);
+      var outcome = SyncOutcome.partial;
+      final scheduler = SyncScheduler(
+        replica: t.device.replica,
+        outcomeJobs: [() async => outcome],
+        schedule: const SyncSchedule(afterLocalChange: null),
+      );
+      final runs = <SyncRun>[];
+      scheduler.runs.listen(runs.add);
+      scheduler.start();
+      async.flushMicrotasks();
+      expect(runs.single.ok, isTrue);
+      expect(runs.single.partial, isTrue);
+      expect(scheduler.failures, 0);
+
+      // Wiederholung nach retryBase (15 s), danach doppelt so lange.
+      async.elapse(s * 14);
+      expect(runs, hasLength(1));
+      async.elapse(s);
+      expect([for (final r in runs) r.reason],
+          [SyncReason.start, SyncReason.retry]);
+      async.elapse(s * 29);
+      expect(runs, hasLength(2));
+      async.elapse(s);
+      expect(runs, hasLength(3));
+
+      // Alles erreicht: wieder das normale Intervall.
+      outcome = SyncOutcome.done;
+      async.elapse(s * 60);
+      expect(runs.last.partial, isFalse);
+      final before = runs.length;
+      async.elapse(min * 5 - s);
+      expect(runs, hasLength(before));
+      async.elapse(s);
+      expect(runs.last.reason, SyncReason.interval);
+      scheduler.close();
+      async.flushMicrotasks();
+    });
+  });
 }

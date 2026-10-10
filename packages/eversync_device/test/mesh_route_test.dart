@@ -9,6 +9,7 @@ library;
 
 import 'dart:io';
 
+import 'package:eversync/eversync.dart';
 import 'package:eversync_device/eversync_device.dart';
 import 'package:test/test.dart';
 
@@ -115,6 +116,8 @@ void main() {
       expect(round.reports[c.fingerprint]!.ok, isFalse);
       expect(round.reports[b.fingerprint]!.ok, isTrue);
       expect(round.ok, isTrue);
+      expect(round.complete, isFalse);
+      expect(await a.mesh.outcomeJob(), SyncOutcome.partial);
       expect(await b.lecture('l1'), {'name': 'Analysis'});
     });
   });
@@ -164,6 +167,7 @@ void main() {
       expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
       expect(round.route, MeshRoute.p2p);
       expect(round.ok, isTrue, reason: 'Relay-Ausfall bei laufendem p2p');
+      expect(round.complete, isTrue);
       expect(round.reports[r.fingerprint]!.ok, isFalse);
       expect(round.reports[b.fingerprint]!.ok, isTrue);
       expect(await b.lecture('l1'), {'name': 'Analysis'});
@@ -183,6 +187,8 @@ void main() {
       final round = await a.mesh.syncRound();
       expect(round.route, MeshRoute.none);
       expect(round.ok, isFalse);
+      expect(round.complete, isFalse);
+      expect(await a.mesh.outcomeJob(), SyncOutcome.failed);
     });
 
     test('Relay wieder erreichbar: nächste Runde läuft wieder darüber',

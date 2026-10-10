@@ -57,6 +57,7 @@ final class SyncRun {
     required this.startedAt,
     required this.finishedAt,
     required this.ok,
+    this.partial = false,
     this.error,
   });
 
@@ -65,8 +66,12 @@ final class SyncRun {
   final DateTime startedAt;
   final DateTime finishedAt;
 
-  /// Alle Aufträge erfolgreich.
+  /// Kein Auftrag ist gescheitert (ein teilweiser Erfolg zählt mit).
   final bool ok;
+
+  /// Mindestens ein Auftrag hat nur einen Teil seiner Gegenstellen erreicht;
+  /// die Runde wird deshalb bald wiederholt, ohne als Fehler zu gelten.
+  final bool partial;
 
   final Object? error;
 }
@@ -87,6 +92,23 @@ enum SyncReason {
 /// zurück, wenn alles erfolgreich war.
 typedef SyncJob = Future<bool> Function();
 
+/// Ergebnis eines Auftrags mit Zwischenstufe.
+enum SyncOutcome {
+  /// Alles erreicht.
+  done,
+
+  /// Es ging etwas durch, aber nicht jede Gegenstelle wurde erreicht
+  /// (z. B. ein Gerät ist aus, ein anderes antwortet). Kein Fehler, aber
+  /// der Planer wiederholt nach kurzer Pause statt erst im Intervall.
+  partial,
+
+  /// Nichts erreicht.
+  failed,
+}
+
+/// Auftrag mit Zwischenstufe, z. B. `DeviceMesh.outcomeJob`.
+typedef SyncOutcomeJob = Future<SyncOutcome> Function();
+
 /// Entscheidet, wann synchronisiert wird: beim Start, kurz nach eigenen
 /// Änderungen, regelmäßig im Vordergrund und nach Fehlern mit wachsender
 /// Pause. Die App startet ihn einmal; der Lebenszyklus (Vordergrund,
@@ -98,9 +120,14 @@ typedef SyncJob = Future<bool> Function();
 final class SyncScheduler {
   SyncScheduler({
     required this.replica,
-    required List<SyncJob> jobs,
+    List<SyncJob> jobs = const [],
+    List<SyncOutcomeJob> outcomeJobs = const [],
     this.schedule = const SyncSchedule(),
-  }) : _jobs = List.unmodifiable(jobs);
+  }) : _jobs = List.unmodifiable([
+          for (final j in jobs)
+            () async => await j() ? SyncOutcome.done : SyncOutcome.failed,
+          ...outcomeJobs,
+        ]);
 
   /// Auftrag für einen [SyncClient] (Relay oder einzelnes Gerät).
   static SyncJob client(SyncClient client) =>
@@ -108,7 +135,7 @@ final class SyncScheduler {
 
   final Replica replica;
   final SyncSchedule schedule;
-  final List<SyncJob> _jobs;
+  final List<SyncOutcomeJob> _jobs;
 
   final _runs = StreamController<SyncRun>.broadcast();
   StreamSubscription<ReplicaUpdate>? _localChanges;
@@ -117,6 +144,7 @@ final class SyncScheduler {
   Future<SyncRun>? _running;
   SyncReason? _queued;
   int _failures = 0;
+  int _retries = 0;
   bool _active = false;
   SyncRun? _last;
 
@@ -218,21 +246,31 @@ final class SyncScheduler {
   Future<SyncRun> _runAll(SyncReason reason) async {
     final started = DateTime.now();
     var ok = true;
+    var partial = false;
     Object? error;
     for (final job in _jobs) {
       try {
-        if (!await job()) ok = false;
+        switch (await job()) {
+          case SyncOutcome.done:
+            break;
+          case SyncOutcome.partial:
+            partial = true;
+          case SyncOutcome.failed:
+            ok = false;
+        }
       } catch (e) {
         ok = false;
         error ??= e;
       }
     }
     _failures = ok ? 0 : _failures + 1;
+    _retries = ok && !partial ? 0 : _retries + 1;
     final run = SyncRun(
       reason: reason,
       startedAt: started,
       finishedAt: DateTime.now(),
       ok: ok,
+      partial: ok && partial,
       error: error,
     );
     _last = run;
@@ -247,13 +285,13 @@ final class SyncScheduler {
     if (!_active) return;
     final interval = schedule.foregroundInterval;
     Duration? delay = interval;
-    if (_failures > 0) {
-      final exp = (_failures - 1).clamp(0, 20);
+    if (_retries > 0) {
+      final exp = (_retries - 1).clamp(0, 20);
       final backoff = schedule.retryBase * (1 << exp);
       delay = interval == null || backoff < interval ? backoff : interval;
     }
     if (delay == null) return;
-    final reason = _failures > 0 ? SyncReason.retry : SyncReason.interval;
+    final reason = _retries > 0 ? SyncReason.retry : SyncReason.interval;
     _next = Timer(delay, () => _trigger(reason));
   }
 }
