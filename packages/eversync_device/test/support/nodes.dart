@@ -25,6 +25,9 @@ final class Node {
     SyncSchema? withSchema,
     DeviceIdentity? identity,
     List<String> Function(int port)? addresses,
+    Duration relayProbeTimeout = const Duration(seconds: 3),
+    Duration peerFallbackTtl = const Duration(minutes: 10),
+    Duration silentPeerProbe = const Duration(minutes: 30),
   }) async {
     final clock = TestClock();
     final replica = await Replica.open(
@@ -40,6 +43,9 @@ final class Node {
       bindAddress: InternetAddress.loopbackIPv4,
       addresses: (port) async => addresses?.call(port) ?? ['127.0.0.1:$port'],
       clock: clock.call,
+      relayProbeTimeout: relayProbeTimeout,
+      peerFallbackTtl: peerFallbackTtl,
+      silentPeerProbe: silentPeerProbe,
     );
     return Node._(name, replica, mesh, clock);
   }

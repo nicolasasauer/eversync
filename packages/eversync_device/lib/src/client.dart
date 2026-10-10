@@ -8,6 +8,11 @@ import 'devices.dart';
 import 'identity.dart';
 import 'pairing.dart';
 
+/// Kopfzeile, mit der ein Gerät einer Gegenstelle mitteilt, dass es gerade
+/// kein Relay erreicht und deshalb direkt synchronisiert. Die Gegenstelle
+/// nimmt es dann auch in ihre eigenen Runden auf, solange es sich meldet.
+const String fallbackHeader = 'x-eversync-fallback';
+
 /// Die Gegenstelle ist unter keiner Adresse erreichbar (oder keine passt
 /// zum erwarteten Fingerabdruck).
 final class PeerUnreachable implements Exception {
@@ -23,9 +28,13 @@ final class PeerUnreachable implements Exception {
 /// erkannt wird (keine Zertifizierungsstelle). Probiert die Adressen der
 /// Reihe nach.
 final class _PinnedHttp {
-  _PinnedHttp(this._accept) {
+  _PinnedHttp(
+    this._accept, {
+    Duration connectionTimeout = const Duration(seconds: 5),
+    this.timeout = const Duration(seconds: 15),
+  }) {
     _client = HttpClient(context: SecurityContext(withTrustedRoots: false))
-      ..connectionTimeout = const Duration(seconds: 5)
+      ..connectionTimeout = connectionTimeout
       ..badCertificateCallback = (cert, host, port) {
         final fp = DeviceIdentity.fingerprintOfDer(cert.der);
         if (_accept(fp)) {
@@ -37,7 +46,9 @@ final class _PinnedHttp {
   }
 
   final bool Function(String fingerprint) _accept;
-  static const Duration timeout = Duration(seconds: 15);
+
+  /// Höchstzeit je Schritt einer Anfrage (Aufbau, Antwortkopf, Inhalt).
+  final Duration timeout;
   late final HttpClient _client;
   String? _lastFingerprint;
 
@@ -51,17 +62,18 @@ final class _PinnedHttp {
     Map<String, String>? query,
     Object? body,
     String? token,
+    Map<String, String>? headers,
   }) async {
     try {
       return await _sendOnce(address, method, path,
-          query: query, body: body, token: token);
+          query: query, body: body, token: token, headers: headers);
     } on HttpException {
       // Meist eine gehaltene Verbindung, die die Gegenstelle inzwischen
       // geschlossen hat (z. B. nach einem Neustart). Einmal mit frischer
       // Verbindung wiederholen. Sync-Anfragen sind idempotent; eine schon
       // angekommene Kopplung würde beim zweiten Mal nur abgelehnt.
       return _sendOnce(address, method, path,
-          query: query, body: body, token: token);
+          query: query, body: body, token: token, headers: headers);
     }
   }
 
@@ -72,6 +84,7 @@ final class _PinnedHttp {
     Map<String, String>? query,
     Object? body,
     String? token,
+    Map<String, String>? headers,
   }) async {
     final uri = Uri.parse('https://$address').replace(
       path: path,
@@ -81,6 +94,7 @@ final class _PinnedHttp {
     if (token != null) {
       request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
     }
+    headers?.forEach(request.headers.set);
     if (body != null) {
       request.headers.contentType = ContentType.json;
       request.write(jsonEncode(body));
@@ -131,6 +145,10 @@ final class DeviceTransport implements SyncTransport {
   final Future<List<String>> Function() _addresses;
   final void Function(String address)? _onReachable;
   late final _PinnedHttp _http;
+
+  /// Ob die Anfragen mitteilen, dass dieses Gerät gerade kein Relay erreicht
+  /// ([fallbackHeader]). Setzt das [DeviceMesh] je Runde.
+  bool announceFallback = false;
   String? _token;
   String? _lastAddress;
 
@@ -158,6 +176,41 @@ final class DeviceTransport implements SyncTransport {
 
   void close() => _http.close();
 
+  /// Ob die Gegenstelle innerhalb von [timeout] unter mindestens einer
+  /// bekannten Adresse antwortet. Fragt `GET /v1/challenge` (ohne Anmeldung)
+  /// an allen Adressen gleichzeitig; das Zertifikat muss zum Fingerabdruck
+  /// passen. Wirft nie. Die Prüfung ändert weder Sitzung noch Adress-Merker.
+  Future<bool> isReachable(
+      {Duration timeout = const Duration(seconds: 3)}) async {
+    final probe = _PinnedHttp(
+      (fp) => fp == peerFingerprint,
+      connectionTimeout: timeout,
+      timeout: timeout,
+    );
+    try {
+      final addresses = await _addresses();
+      if (addresses.isEmpty) return false;
+      final result = Completer<bool>();
+      var open = addresses.length;
+      void finished(bool ok) {
+        if (ok && !result.isCompleted) result.complete(true);
+        if (--open == 0 && !result.isCompleted) result.complete(false);
+      }
+
+      for (final address in addresses) {
+        unawaited(probe.send(address, 'GET', '/v1/challenge').then(
+              (r) => finished(r.$1 == 200),
+              onError: (Object _) => finished(false),
+            ));
+      }
+      return await result.future.timeout(timeout, onTimeout: () => false);
+    } catch (_) {
+      return false;
+    } finally {
+      probe.close();
+    }
+  }
+
   Future<Map<String, Object?>> _call(
     String method,
     String path, {
@@ -166,8 +219,11 @@ final class DeviceTransport implements SyncTransport {
   }) async {
     for (var attempt = 0; attempt < 2; attempt++) {
       final token = _token ??= await _login();
-      final (status, json) =
-          await _send(method, path, query: query, body: body, token: token);
+      final (status, json) = await _send(method, path,
+          query: query,
+          body: body,
+          token: token,
+          headers: announceFallback ? const {fallbackHeader: '1'} : null);
       if (status == 401) {
         _token = null;
         continue;
@@ -207,6 +263,7 @@ final class DeviceTransport implements SyncTransport {
     Map<String, String>? query,
     Object? body,
     String? token,
+    Map<String, String>? headers,
   }) async {
     final known = await _addresses();
     final ordered = [
@@ -218,7 +275,7 @@ final class DeviceTransport implements SyncTransport {
     for (final address in ordered) {
       try {
         final result = await _http.send(address, method, path,
-            query: query, body: body, token: token);
+            query: query, body: body, token: token, headers: headers);
         if (_lastAddress != address) {
           _lastAddress = address;
           _onReachable?.call(address);
