@@ -457,4 +457,108 @@ void main() {
       expect(await c.lecture('l1'), {'name': 'Analysis'});
     });
   });
+
+  group('Hinweis „es gibt Neues“', () {
+    late Map<String, Set<String>> reach;
+    late Map<String, String> names;
+    bool Function(String) filter(String me) =>
+        (fp) => reach[me]!.contains(names[fp]);
+
+    /// A (laptop) erreicht das Relay (pi) und B (handy); B hat das Relay in
+    /// seiner Liste. Danach gilt [reach].
+    Future<(Node, Node, Node)> setup(
+        Map<String, Set<String>> restricted) async {
+      reach = {
+        'laptop': {'handy', 'pi'},
+        'handy': {'laptop', 'pi'},
+        'pi': {'laptop', 'handy'},
+      };
+      names = {};
+      final a = await node('laptop', canReach: filter('laptop'));
+      final b = await node('handy', canReach: filter('handy'));
+      final r = await node('pi', canReach: filter('pi'));
+      for (final n in [a, b, r]) {
+        names[n.fingerprint] = n.name;
+      }
+      await pair(a, b);
+      await pair(a, r);
+      await markRelay(a, r);
+      await b.mesh.syncAll(); // B kennt das Relay jetzt
+      reach = restricted;
+      await a.mesh.syncRound(); // einmalige Probe von B ist damit durch
+      return (a, b, r);
+    }
+
+    test('B erreicht das Relay nicht (und nicht A): A versorgt B sofort direkt',
+        () async {
+      final (a, b, _) = await setup({
+        'laptop': {'handy', 'pi'},
+        'handy': <String>{},
+        'pi': {'laptop'},
+      });
+      await a.replica.set('lectures', 'l9', {'name': 'Neues'});
+      final round = await a.mesh.syncRound();
+      expect(round.route, MeshRoute.relay);
+      // B hat „kein Relay“ geantwortet und wurde direkt versorgt.
+      expect(round.reports[b.fingerprint]!.ok, isTrue);
+      expect(await b.lecture('l9'), {'name': 'Neues'});
+    });
+
+    test('B erreicht das Relay: es bekommt nur den Hinweis und holt dort',
+        () async {
+      final (a, b, r) = await setup({
+        'laptop': {'handy', 'pi'},
+        'handy': {'pi'}, // B erreicht A nicht, aber das Relay
+        'pi': {'laptop', 'handy'},
+      });
+      final pokes = <String>[];
+      b.mesh.pokes.listen(pokes.add);
+      final scheduler = SyncScheduler(
+        replica: b.replica,
+        outcomeJobs: [b.mesh.outcomeJob],
+        triggers: [b.mesh.pokes],
+        schedule: const SyncSchedule(
+          onStart: false,
+          afterLocalChange: null,
+          afterArrival: null,
+          afterPoke: Duration(milliseconds: 50),
+          foregroundInterval: null,
+        ),
+      );
+      scheduler.start();
+      addTearDown(scheduler.close);
+
+      await a.replica.set('lectures', 'l9', {'name': 'Neues'});
+      final round = await a.mesh.syncRound();
+      expect(round.route, MeshRoute.relay);
+      expect(round.reports.keys, isNot(contains(b.fingerprint)),
+          reason: 'B wird nicht direkt versorgt');
+      expect(pokes, [a.fingerprint]);
+
+      // B holt das Neue von selbst vom Relay.
+      final end = DateTime.now().add(const Duration(seconds: 5));
+      while (await b.lecture('l9') == null) {
+        if (DateTime.now().isAfter(end)) fail('B hat nichts geholt');
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+      expect(await r.lecture('l9'), {'name': 'Neues'});
+      expect(scheduler.lastRun!.reason, SyncReason.poke);
+    });
+
+    test('ohne Neues kein Hinweis', () async {
+      final (a, b, _) = await setup({
+        'laptop': {'handy', 'pi'},
+        'handy': {'pi'},
+        'pi': {'laptop', 'handy'},
+      });
+      final pokes = <String>[];
+      b.mesh.pokes.listen(pokes.add);
+      await a.replica.set('lectures', 'l1', {'name': 'x'});
+      await a.mesh.syncRound();
+      expect(pokes, hasLength(1));
+      await a.mesh.syncRound(); // nichts Neues
+      await a.mesh.syncRound();
+      expect(pokes, hasLength(1));
+    });
+  });
 }

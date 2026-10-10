@@ -10,6 +10,7 @@ final class SyncSchedule {
     this.onStart = true,
     this.afterLocalChange = const Duration(seconds: 2),
     this.afterArrival = const Duration(seconds: 1),
+    this.afterPoke = const Duration(milliseconds: 200),
     this.foregroundInterval = const Duration(minutes: 5),
     this.retryBase = const Duration(seconds: 15),
     this.backgroundInterval = const Duration(minutes: 30),
@@ -31,6 +32,10 @@ final class SyncSchedule {
   /// statt in Intervallen. Duplikate lösen nichts aus, die Weitergabe endet
   /// also. `null` schaltet das ab.
   final Duration? afterArrival;
+
+  /// Wartezeit nach einem Hinweis „es gibt Neues“ (`triggers` des Planers,
+  /// z. B. `DeviceMesh.pokes`). `null` schaltet das ab.
+  final Duration? afterPoke;
 
   /// Abstand der regelmäßigen Runden, solange die App im Vordergrund ist.
   /// `null` schaltet das ab.
@@ -89,6 +94,7 @@ enum SyncReason {
   start,
   localChange,
   arrival,
+  poke,
   interval,
   retry,
   resume,
@@ -135,6 +141,7 @@ final class SyncScheduler {
     required this.replica,
     List<SyncJob> jobs = const [],
     List<SyncOutcomeJob> outcomeJobs = const [],
+    this.triggers = const [],
     this.schedule = const SyncSchedule(),
   }) : _jobs = List.unmodifiable([
           for (final j in jobs)
@@ -147,12 +154,18 @@ final class SyncScheduler {
       () async => (await client.sync()).ok;
 
   final Replica replica;
+
+  /// Weitere Anlässe von außen, z. B. `[mesh.pokes]`: Jedes Ereignis löst nach
+  /// [SyncSchedule.afterPoke] eine Runde aus.
+  final List<Stream<Object?>> triggers;
   final SyncSchedule schedule;
   final List<SyncOutcomeJob> _jobs;
 
   final _runs = StreamController<SyncRun>.broadcast();
   StreamSubscription<ReplicaUpdate>? _localChanges;
   StreamSubscription<int>? _arrivals;
+  List<StreamSubscription<Object?>>? _triggerSubs;
+  Timer? _pokeDebounce;
   Timer? _arrivalDebounce;
   Timer? _debounce;
   Timer? _next;
@@ -196,6 +209,7 @@ final class SyncScheduler {
     _active = false;
     _debounce?.cancel();
     _arrivalDebounce?.cancel();
+    _pokeDebounce?.cancel();
     _next?.cancel();
   }
 
@@ -223,6 +237,10 @@ final class SyncScheduler {
     _localChanges = null;
     unawaited(_arrivals?.cancel());
     _arrivals = null;
+    for (final sub in _triggerSubs ?? const <StreamSubscription<Object?>>[]) {
+      unawaited(sub.cancel());
+    }
+    _triggerSubs = null;
     await _running;
     await _runs.close();
   }
@@ -232,6 +250,16 @@ final class SyncScheduler {
       if (!u.remote) _onLocalChange();
     });
     _arrivals ??= replica.arrivals.listen((_) => _onArrival());
+    _triggerSubs ??= [
+      for (final t in triggers) t.listen((_) => _onPoke()),
+    ];
+  }
+
+  void _onPoke() {
+    final delay = schedule.afterPoke;
+    if (!_active || delay == null) return;
+    _pokeDebounce?.cancel();
+    _pokeDebounce = Timer(delay, () => _trigger(SyncReason.poke));
   }
 
   void _onArrival() {

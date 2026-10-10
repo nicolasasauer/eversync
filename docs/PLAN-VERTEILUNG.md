@@ -1,6 +1,6 @@
 # Plan: Schnelle Verteilung, früheres Wiederholen, Fähigkeiten statt Rollen
 
-Stand: 10.10.2026. Status: in Umsetzung. Aufbauend auf `docs/PLAN-RELAY-ZUERST.md` (umgesetzt in #11).
+Stand: 10.10.2026. Status: umgesetzt am 10.10.2026. Aufbauend auf `docs/PLAN-RELAY-ZUERST.md` (umgesetzt in #11).
 
 ## Ziel
 
@@ -54,3 +54,10 @@ Ist im p2p-Weg ein Gerät nicht erreicht worden, aber mindestens ein anderes, z�
 3. Weiterleiten neuer Änderungen (Planer-Auslöser).
 4. `POST /v1/poke` mit Antwort, Absender und Empfänger.
 5. Tests je Schritt, Konzept nachziehen.
+
+## Abweichungen bei der Umsetzung
+
+- **Ergebnis mit Zwischenstufe** als `SyncOutcome` (`done`, `partial`, `failed`) mit eigenem Auftragstyp `SyncOutcomeJob` neben dem bisherigen `SyncJob` (bool); `SyncScheduler` nimmt beide (`jobs`, `outcomeJobs`). `DeviceMesh.outcomeJob` meldet `partial`, wenn ein Gerät fehlt, obwohl etwas durchkam. Ein Relay-Ausfall bei funktionierendem p2p ist `done`.
+- **Weiterleiten über `Replica.arrivals`** (neue Änderungen im Protokoll, auch verlierende LWW- und Quarantäne-Änderungen) statt über `updates`; `SyncSchedule.afterArrival` (Standard 1 s). Nachgetragene Stempel und Duplikate melden nichts.
+- **Hinweis nur nach Hochladen** (`pushed > 0` an ein Relay), nicht nach jedem Pull; Geräte, die in derselben Runde ohnehin direkt bedient wurden, bekommen keinen. Zeitrahmen für Hinweis und Antwort: `probeTimeout`.
+- **Fähigkeiten im Geräteeintrag** (`DeviceRecord`) noch nicht: dort bleibt `role: relay`.

@@ -19,7 +19,8 @@ import 'pairing.dart';
 /// ([SyncApi] auf [ReplicaPeer]), nur mit gültigem Token eines Geräts, das
 /// noch in der Liste steht.
 final class DeviceServer {
-  DeviceServer._(this._server, this.replica, this.gate, this._onFallbackPeer)
+  DeviceServer._(
+      this._server, this.replica, this.gate, this._onFallbackPeer, this._onPoke)
       : _api = SyncApi(ReplicaPeer(replica));
 
   static Future<DeviceServer> start({
@@ -32,6 +33,7 @@ final class DeviceServer {
     Random? random,
     Duration sessionTtl = const Duration(hours: 1),
     void Function(String fingerprint)? onFallbackPeer,
+    Future<bool> Function(String fingerprint)? onPoke,
   }) async {
     final context = SecurityContext(withTrustedRoots: false)
       ..useCertificateChainBytes(utf8.encode(identity.certificatePem))
@@ -52,6 +54,7 @@ final class DeviceServer {
         sessionTtl: sessionTtl,
       ),
       onFallbackPeer,
+      onPoke,
     );
     server.listen(s._handle, onError: (Object _) {});
     return s;
@@ -64,6 +67,7 @@ final class DeviceServer {
   final PeerGate gate;
   final SyncApi _api;
   final void Function(String fingerprint)? _onFallbackPeer;
+  final Future<bool> Function(String fingerprint)? _onPoke;
 
   DeviceIdentity get identity => gate.identity;
 
@@ -100,6 +104,11 @@ final class DeviceServer {
         // Das Gerät meldet, dass es gerade kein Relay erreicht ([fallbackHeader]).
         if (request.headers.value(fallbackHeader) == '1') {
           _onFallbackPeer?.call(session.device);
+        }
+        // Hinweis „es gibt Neues“: Die Antwort sagt, ob dieses Gerät ein Relay
+        // erreicht. Ohne Rückruf (ältere Version) gilt es als nein.
+        if (request.method == 'POST' && request.uri.path == '/v1/poke') {
+          return (200, {'relay': await _onPoke?.call(session.device) ?? false});
         }
         final body = request.method == 'POST' ? await readBody(request) : null;
         final response = await _api.handle(ApiRequest(
