@@ -59,6 +59,7 @@ final class DeviceMesh {
     this.relayProbeTimeout,
     this.peerFallbackTtl,
     this.silentPeerProbe,
+    this._canReach,
   );
 
   /// Startet den Server und trägt dieses Gerät (bzw. geänderte Adressen)
@@ -79,6 +80,7 @@ final class DeviceMesh {
     Duration relayProbeTimeout = const Duration(seconds: 3),
     Duration peerFallbackTtl = const Duration(minutes: 10),
     Duration silentPeerProbe = const Duration(minutes: 30),
+    bool Function(String fingerprint)? canReach,
   }) async {
     late final DeviceMesh mesh;
     final server = await DeviceServer.start(
@@ -101,6 +103,7 @@ final class DeviceMesh {
       relayProbeTimeout,
       peerFallbackTtl,
       silentPeerProbe,
+      canReach,
     );
     await mesh._publishSelf();
     return mesh;
@@ -126,6 +129,10 @@ final class DeviceMesh {
   /// versucht wird (für den Fall, dass es dieses Gerät nicht erreicht, aber
   /// von hier erreichbar ist).
   final Duration silentPeerProbe;
+
+  /// Nur für Tests: simuliert fehlende Netzverbindung zu einer Gegenstelle
+  /// (`false` = nicht erreichbar, ohne sie anzufragen).
+  final bool Function(String fingerprint)? _canReach;
 
   final Map<String, (SyncClient, DeviceTransport)> _clients = {};
 
@@ -190,8 +197,13 @@ final class DeviceMesh {
   }
 
   /// Eine Runde mit einem gekoppelten Gerät.
-  Future<SyncReport> syncWith(String fingerprint) =>
-      _client(fingerprint).sync();
+  Future<SyncReport> syncWith(String fingerprint) async {
+    if (_canReach?.call(fingerprint) == false) {
+      return const SyncReport(
+          ok: false, error: PeerUnreachable('Verbindung unterbrochen (Test)'));
+    }
+    return _client(fingerprint).sync();
+  }
 
   /// Eine Runde mit jedem gekoppelten Gerät (nacheinander). Ergebnis je
   /// Fingerabdruck.
@@ -246,7 +258,8 @@ final class DeviceMesh {
     for (final relay in relays) {
       final fp = relay.fingerprint;
       _client(fp); // legt den Transport an
-      if (!await _clients[fp]!.$2.isReachable(timeout: relayProbeTimeout)) {
+      if (_canReach?.call(fp) == false ||
+          !await _clients[fp]!.$2.isReachable(timeout: relayProbeTimeout)) {
         reports[fp] = const SyncReport(
             ok: false, error: PeerUnreachable('Relay antwortet nicht'));
         continue;

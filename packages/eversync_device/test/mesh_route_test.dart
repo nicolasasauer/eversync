@@ -20,9 +20,12 @@ void main() {
 
   Future<Node> node(String name,
       {Duration relayProbeTimeout = const Duration(seconds: 3),
-      Duration silentPeerProbe = const Duration(minutes: 30)}) async {
+      Duration silentPeerProbe = const Duration(minutes: 30),
+      bool Function(String fingerprint)? canReach}) async {
     final n = await Node.start(name,
-        relayProbeTimeout: relayProbeTimeout, silentPeerProbe: silentPeerProbe);
+        relayProbeTimeout: relayProbeTimeout,
+        silentPeerProbe: silentPeerProbe,
+        canReach: canReach);
     nodes.add(n);
     return n;
   }
@@ -255,6 +258,61 @@ void main() {
       final round = await a.mesh.syncRound();
       expect(round.reports.keys, contains(b.fingerprint));
       expect(await b.lecture('l7'), {'name': 'x'});
+    });
+  });
+
+  group('Kette ohne direkte Verbindung', () {
+    test(
+        'A – B – C, nur C erreicht das Relay: Änderungen laufen in beide Richtungen',
+        () async {
+      // Wer wen erreicht: A nur B, B nur A und C, C nur B und das Relay.
+      final reach = <String, Set<String>>{}; // Name → erreichbare Namen
+      final names = <String, String>{}; // Fingerabdruck → Name
+      bool Function(String) filter(String me) =>
+          (fp) => reach[me]!.contains(names[fp]);
+
+      final a = await node('laptop', canReach: filter('laptop'));
+      final b = await node('handy', canReach: filter('handy'));
+      final c = await node('tablet', canReach: filter('tablet'));
+      final r = await node('pi');
+      for (final n in [a, b, c, r]) {
+        names[n.fingerprint] = n.name;
+      }
+      reach['laptop'] = {'handy'};
+      reach['handy'] = {'laptop', 'tablet'};
+      reach['tablet'] = {'handy', 'pi'};
+      await pair(a, b);
+      await pair(b, c);
+      await pair(c, r);
+      await markRelay(c, r);
+      // Die Geräteliste (mit dem Relay-Eintrag) erreicht A über B.
+      await c.mesh.syncAll();
+      await b.mesh.syncAll();
+      await a.mesh.syncAll();
+      expect((await readDevice(a.replica, r.fingerprint))!.isRelay, isTrue);
+
+      await a.replica.set('lectures', 'a1', {'name': 'von A'});
+      await b.replica.set('lectures', 'b1', {'name': 'von B'});
+      await c.replica.set('lectures', 'c1', {'name': 'von C'});
+      await r.replica.set('lectures', 'r1', {'name': 'über das Relay'});
+
+      final routes = <String, MeshRoute>{};
+      for (var pass = 0; pass < 3; pass++) {
+        for (final n in [a, b, c]) {
+          routes[n.name] = (await n.mesh.syncRound()).route;
+        }
+      }
+      expect(routes, {
+        'laptop': MeshRoute.p2p,
+        'handy': MeshRoute.p2p,
+        'tablet': MeshRoute.relay
+      });
+      final reference = await r.replica.snapshot();
+      for (final n in [a, b, c]) {
+        expect(await n.replica.snapshot(), reference, reason: n.name);
+      }
+      expect(await a.lecture('r1'), {'name': 'über das Relay'});
+      expect(await r.lecture('a1'), {'name': 'von A'});
     });
   });
 }
