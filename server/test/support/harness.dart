@@ -28,7 +28,12 @@ Directory tempDir() => Directory.systemTemp.createTempSync('eversync_server_');
 final class Node {
   Node._(this.name, this.replica, this.mesh);
 
-  static Future<Node> start(String name, {String app = bachelor}) async {
+  static Future<Node> start(
+    String name, {
+    String app = bachelor,
+    Duration probeTimeout = const Duration(milliseconds: 500),
+    Duration silentPeerProbe = const Duration(days: 1),
+  }) async {
     final replica = await Replica.open(
       schema: schemaFor(app),
       deviceId: name,
@@ -41,6 +46,8 @@ final class Node {
       name: name,
       bindAddress: InternetAddress.loopbackIPv4,
       addresses: (port) async => ['127.0.0.1:$port'],
+      probeTimeout: probeTimeout,
+      silentPeerProbe: silentPeerProbe,
     );
     return Node._(name, replica, mesh);
   }
@@ -95,6 +102,9 @@ final class TestRelay {
     );
     _port = _server!.port;
   }
+
+  /// Hält das Relay an (Daten bleiben); [restart] startet es wieder.
+  Future<void> stop() => _stop();
 
   Future<void> _stop() async {
     await _server?.close();

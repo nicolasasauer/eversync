@@ -15,7 +15,12 @@
 library;
 
 export 'src/client.dart'
-    show DeviceTransport, PairingResult, PeerUnreachable, pairWith;
+    show
+        DeviceTransport,
+        PairingResult,
+        PeerUnreachable,
+        fallbackHeader,
+        pairWith;
 export 'src/devices.dart'
     show
         DeviceRecord,
@@ -27,7 +32,7 @@ export 'src/devices.dart'
 export 'src/gate.dart'
     show GateSession, Membership, PeerGate, readBody, readJson, respondJson;
 export 'src/identity.dart' show DeviceIdentity;
-export 'src/mesh.dart' show DeviceMesh, localAddresses;
+export 'src/mesh.dart' show DeviceMesh, MeshRound, MeshRoute, localAddresses;
 export 'src/pairing.dart'
     show
         PairingInvitation,

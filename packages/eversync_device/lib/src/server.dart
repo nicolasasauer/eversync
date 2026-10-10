@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:eversync/eversync.dart';
 
+import 'client.dart' show fallbackHeader;
 import 'devices.dart';
 import 'identity.dart';
 import 'gate.dart';
@@ -18,7 +19,7 @@ import 'pairing.dart';
 /// ([SyncApi] auf [ReplicaPeer]), nur mit gültigem Token eines Geräts, das
 /// noch in der Liste steht.
 final class DeviceServer {
-  DeviceServer._(this._server, this.replica, this.gate)
+  DeviceServer._(this._server, this.replica, this.gate, this._onFallbackPeer)
       : _api = SyncApi(ReplicaPeer(replica));
 
   static Future<DeviceServer> start({
@@ -30,6 +31,7 @@ final class DeviceServer {
     int Function()? clock,
     Random? random,
     Duration sessionTtl = const Duration(hours: 1),
+    void Function(String fingerprint)? onFallbackPeer,
   }) async {
     final context = SecurityContext(withTrustedRoots: false)
       ..useCertificateChainBytes(utf8.encode(identity.certificatePem))
@@ -49,6 +51,7 @@ final class DeviceServer {
         random: random,
         sessionTtl: sessionTtl,
       ),
+      onFallbackPeer,
     );
     server.listen(s._handle, onError: (Object _) {});
     return s;
@@ -60,6 +63,7 @@ final class DeviceServer {
   /// Anmeldung und Kopplung.
   final PeerGate gate;
   final SyncApi _api;
+  final void Function(String fingerprint)? _onFallbackPeer;
 
   DeviceIdentity get identity => gate.identity;
 
@@ -93,6 +97,10 @@ final class DeviceServer {
         if (handled != null) return handled;
         final session = await gate.authenticate(request);
         if (session == null) return (401, {'error': 'nicht angemeldet'});
+        // Das Gerät meldet, dass es gerade kein Relay erreicht ([fallbackHeader]).
+        if (request.headers.value(fallbackHeader) == '1') {
+          _onFallbackPeer?.call(session.device);
+        }
         final body = request.method == 'POST' ? await readBody(request) : null;
         final response = await _api.handle(ApiRequest(
           request.method,
