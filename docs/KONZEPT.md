@@ -222,6 +222,7 @@ Auslöser: App-Start, eigene Änderung (kurz entprellt), WebSocket-Hinweis, Netz
 - Ein Gerät stempelt nicht und ist keine Zeitquelle. Der Client misst den Versatz nur und meldet ihn; seine Uhr korrigiert er allein nach dem Relay.
 - `serverId` eines Geräts ist die Kennung seines Speichers. Nach gelöschten App-Daten ist es eine neue Gegenstelle und wird neu befüllt.
 - Sync mit sich selbst wird abgelehnt (wie in focus-flow).
+- **Relay zuerst, sonst p2p (umgesetzt 10.10.2026, `DeviceMesh.syncRound`, Plan in `docs/PLAN-RELAY-ZUERST.md`).** Ein Gerät fragt jedes Relay der Geräteliste kurz an (`GET /v1/challenge`, 3 s). Erreichbare Relays werden synchronisiert; war eine Runde erfolgreich, laufen direkte Runden nur noch für Geräte, die zuletzt selbst ohne Relay angefragt haben (Kopfzeile `x-eversync-fallback`, 10 min) oder von denen länger nichts kam (eine Probe je 30 min). Ohne erreichbares Relay wird mit allen Geräten direkt synchronisiert. Der Wechsel ist verlustfrei: Beim Rückfall holt der Push-Cursor je Gerät nach, was übersprungen wurde; beim Zurückkehren lädt die Outbox hoch, was nur direkt weitergereicht wurde. Ein Relay, das erst nach langer p2p-Zeit dazukommt (neue Server-Kennung), bekommt das ganze Protokoll. Ein Relay-Ausfall bei funktionierendem p2p gilt für den Planer nicht als Fehler.
 - Noch offen für den Mesh-Betrieb in Apps: HTTP-Server auf dem Gerät (mit Meilenstein 4), Geräte finden und Anfragen prüfen (Tailscale-Identität), dazu die beiden **Offen**-Punkte zu Uhren ohne Server in Abschnitt 7.
 
 ---

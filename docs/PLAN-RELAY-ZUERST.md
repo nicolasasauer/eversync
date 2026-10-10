@@ -1,6 +1,6 @@
 # Plan: Relay zuerst, sonst p2p
 
-Stand: 10.10.2026. Status: geplant, noch nicht umgesetzt.
+Stand: 10.10.2026. Status: umgesetzt am 10.10.2026 (`DeviceMesh.syncRound`). Abweichungen vom Plan stehen am Ende.
 
 ## Ziel und Entscheidungen
 
@@ -124,3 +124,10 @@ Bestehende Tests (`syncAll()`, Ablauf 1–3, Relay-Tests) laufen unverändert we
 5. Relay-Tests in `server/test/`.
 6. Eigenschaftsbasierter Test.
 7. Konzept und README nachziehen, `analyze` und `format` laufen lassen.
+
+## Abweichungen bei der Umsetzung
+
+- **`transportFor` entfällt.** Die Strategie hängt nur an der Rolle im Geräteeintrag und am Ergebnis der Runde. Die Tests in `packages/eversync_device/test/mesh_route_test.dart` lassen deshalb ein gewöhnliches Gerät als „Relay“ eintragen; gegen ein echtes Relay laufen sie in `server/test/mesh_route_test.dart`.
+- **Hinweis „ohne Relay“ als Kopfzeile `x-eversync-fallback`.** Nur Runden im Rückfall senden sie, Proben und Runden mit Relay nicht. Sonst würden sich zwei Geräte mit Relay gegenseitig in ihre Runden ziehen.
+- **Probe für stille Geräte alle 30 Minuten** (`silentPeerProbe`), getrennt von den 10 Minuten für Geräte, die sich gemeldet haben (`peerFallbackTtl`). Nach dem Start wird jedes Gerät einmal direkt versucht.
+- **Neues, leeres Relay:** Es kennt die Geräte nicht mehr, die Runde scheitert (Gerät behält alle Daten). Nach neuer Kopplung lädt das Gerät sein ganzes Protokoll hoch.

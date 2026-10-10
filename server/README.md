@@ -84,6 +84,16 @@ Schreibweise; im Zweifel nur aus dem eigenen Netz oder dem Tailnet öffnen.
 Eine Einladung gilt für ein Gerät und 5 Minuten. Den Namensraum bringt das
 Gerät mit.
 
+## Wenn das Relay ausfällt
+
+Die Geräte arbeiten weiter und synchronisieren dann direkt miteinander
+(Relay zuerst, sonst p2p). Sie prüfen vor jeder Runde kurz (3 s), ob das
+Relay antwortet, und wechseln selbständig zurück, sobald es wieder da ist.
+Was in der Zwischenzeit nur direkt weitergereicht wurde, laden sie dann
+hoch; es geht nichts verloren. Ein neu aufgesetztes Relay (leere Datei)
+kennt die Geräte nicht mehr und muss neu gekoppelt werden; danach laden die
+Geräte ihr ganzes Protokoll hoch.
+
 ## Kommandozeile
 
 ```
