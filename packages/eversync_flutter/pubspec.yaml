@@ -1,0 +1,33 @@
+name: eversync_flutter
+description: >-
+  eversync in Flutter-Apps: Speicher, Geräteidentität, Sync-Planer am
+  Lebenszyklus der App, Statusanzeige, Geräte koppeln und
+  „Powered by EverSync“.
+version: 0.1.0-dev
+repository: https://github.com/nicolasasauer/eversync
+publish_to: none
+
+environment:
+  sdk: ^3.5.0
+  flutter: '>=3.24.0'
+
+dependencies:
+  eversync:
+    path: ../eversync
+  eversync_device:
+    path: ../eversync_device
+  eversync_sqlite:
+    path: ../eversync_sqlite
+  flutter:
+    sdk: flutter
+  path_provider: ^2.1.0
+  qr: ^3.0.2
+  # Wie eversync_sqlite: 3.x verlangt Dart >= 3.10.
+  sqlite3: ^2.6.0
+  # Bringt SQLite auf Android und iOS mit. 0.5.x passt zu sqlite3 2.x.
+  sqlite3_flutter_libs: ^0.5.20
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  lints: '>=4.0.0 <7.0.0'
