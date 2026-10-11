@@ -84,6 +84,10 @@ Schreibweise; im Zweifel nur aus dem eigenen Netz oder dem Tailnet öffnen.
 Eine Einladung gilt für ein Gerät und 5 Minuten. Den Namensraum bringt das
 Gerät mit.
 
+Vorerst gibt es höchstens ein Relay je Verbund. Ist schon eines gekoppelt,
+lehnt die App ein zweites ab; erst das alte entfernen, dann das neue
+koppeln.
+
 ## Wenn das Relay ausfällt
 
 Die Geräte arbeiten weiter und synchronisieren dann direkt miteinander

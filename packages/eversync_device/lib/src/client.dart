@@ -13,6 +13,20 @@ import 'pairing.dart';
 /// nimmt es dann auch in ihre eigenen Runden auf, solange es sich meldet.
 const String fallbackHeader = 'x-eversync-fallback';
 
+/// Die Kopplung wurde abgelehnt, weil schon ein anderes Relay gekoppelt ist
+/// (vorerst höchstens eines je Verbund, siehe [activeRelayOf]). Das
+/// vorhandene muss zuerst entfernt werden.
+final class RelayAlreadyPaired implements Exception {
+  const RelayAlreadyPaired(this.existing);
+
+  /// Name des bereits gekoppelten Relays.
+  final String existing;
+
+  @override
+  String toString() => 'RelayAlreadyPaired: Es ist schon ein Relay '
+      'gekoppelt ($existing). Erst entfernen, dann das neue koppeln.';
+}
+
 /// Die Gegenstelle ist unter keiner Adresse erreichbar (oder keine passt
 /// zum erwarteten Fingerabdruck).
 final class PeerUnreachable implements Exception {
@@ -320,11 +334,16 @@ final class PairingResult {
 /// Koppelt dieses Gerät mit dem einladenden. Probiert alle Adressen des
 /// Ziels; nur ein Gerät, dessen Fingerabdruck zum QR-Code bzw. Code passt,
 /// bekommt die Anfrage überhaupt zu sehen.
+///
+/// Ist [existingRelay] gesetzt und meldet das Ziel die Rolle `relay` (bei
+/// einem anderen Fingerabdruck), bricht die Kopplung vor der Anfrage mit
+/// [RelayAlreadyPaired] ab.
 Future<PairingResult> pairWith({
   required PairingTarget target,
   required DeviceIdentity identity,
   required DeviceRecord own,
   required String app,
+  DeviceRecord? existingRelay,
 }) async {
   if (target.app != null && target.app != app) {
     throw ArgumentError.value(
@@ -341,9 +360,17 @@ Future<PairingResult> pairWith({
         // Erst verbinden, um den vollständigen Fingerabdruck zu erfahren
         // (beim Code ist nur der Anfang bekannt). Der Beweis wird daran
         // gebunden.
-        final (probe, _) = await http.send(address, 'GET', '/v1/challenge');
+        final (probe, challenge) =
+            await http.send(address, 'GET', '/v1/challenge');
         final inviterFp = http.lastFingerprint;
         if (probe != 200 || inviterFp == null) continue;
+        // Ein zweites Relay gar nicht erst ansprechen, damit es keinen
+        // Eintrag für dieses Gerät anlegt.
+        if (existingRelay != null &&
+            challenge['role'] == relayRole &&
+            inviterFp != existingRelay.fingerprint) {
+          throw RelayAlreadyPaired(existingRelay.name);
+        }
         final proof = pairingProof(
           secret: target.secret,
           inviterFingerprint: inviterFp,

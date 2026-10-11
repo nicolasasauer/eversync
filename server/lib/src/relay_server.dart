@@ -91,6 +91,7 @@ final class RelayServer {
         membership: membership,
         clock: clock,
         random: random,
+        role: relayRole,
       ),
       name,
       addressesOf,

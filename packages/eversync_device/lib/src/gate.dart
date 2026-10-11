@@ -52,12 +52,18 @@ final class PeerGate {
     int Function()? clock,
     Random? random,
     this.sessionTtl = const Duration(hours: 1),
+    this.role = deviceRole,
   })  : _clock = clock ?? (() => DateTime.now().millisecondsSinceEpoch),
         _random = random ?? Random.secure();
 
   final DeviceIdentity identity;
   final Membership membership;
   final Duration sessionTtl;
+
+  /// Rolle dieser Gegenstelle ([deviceRole] oder [relayRole]). Steht in der
+  /// Antwort auf `GET /v1/challenge`, damit ein Gerät vor der Kopplung
+  /// erkennt, ob es ein Relay vor sich hat.
+  final String role;
   final int Function() _clock;
   final Random _random;
 
@@ -135,7 +141,7 @@ final class PeerGate {
     if (_challenges.length > 1000) _challenges.clear();
     final challenge = base32Encode(randomBytes(20, _random));
     _challenges[challenge] = now + 60000;
-    return (200, {'challenge': challenge});
+    return (200, {'challenge': challenge, 'role': role});
   }
 
   Future<(int, Map<String, Object?>)> _session(

@@ -29,6 +29,7 @@ final class MeshRound {
     required this.reports,
     required this.ok,
     required this.complete,
+    this.ignoredRelays = const {},
   });
 
   final MeshRoute route;
@@ -48,6 +49,11 @@ final class MeshRound {
   /// `complete` heißt: Es ging etwas durch, aber ein Gerät wurde nicht
   /// erreicht. Ein Relay-Ausfall bei funktionierendem p2p ist vollständig.
   final bool complete;
+
+  /// Relays der Geräteliste, die nicht genutzt werden, weil vorerst nur
+  /// eines gilt ([activeRelayOf]). Die Oberfläche sollte anbieten, sie zu
+  /// entfernen.
+  final Set<String> ignoredRelays;
 }
 
 /// Ein Gerät im Verbund der eigenen Geräte: Server für die anderen,
@@ -185,14 +191,28 @@ final class DeviceMesh {
 
   /// Koppelt dieses Gerät mit dem einladenden und synchronisiert sofort.
   /// Danach ist der Sync in beide Richtungen eingerichtet.
+  ///
+  /// Vorerst gilt höchstens ein Relay ([activeRelayOf]): Ist schon ein
+  /// anderes gekoppelt, scheitert die Kopplung mit einem Relay mit
+  /// [RelayAlreadyPaired], ohne dass sich etwas ändert.
   Future<DeviceRecord> pair(PairingTarget target) async {
+    final existingRelay = activeRelayOf(await peers());
     final result = await pairWith(
       target: target,
       identity: identity,
       own: await ownRecord(),
       app: replica.schema.app,
+      existingRelay: existingRelay,
     );
     final inviter = result.inviter;
+    // Ältere Relays nennen ihre Rolle vor der Kopplung nicht. Dann trägt
+    // dieses Gerät das zweite Relay wenigstens nicht ein; dort bleibt ein
+    // Eintrag für dieses Gerät, den die Weboberfläche entfernen kann.
+    if (inviter.isRelay &&
+        existingRelay != null &&
+        inviter.fingerprint != existingRelay.fingerprint) {
+      throw RelayAlreadyPaired(existingRelay.name);
+    }
     await writeDeviceIfChanged(replica, inviter);
     await replica.setMeta(_lastAddressKey(inviter.fingerprint), result.address);
     await _publishSelf();
@@ -218,11 +238,15 @@ final class DeviceMesh {
     return _client(fingerprint).sync();
   }
 
-  /// Eine Runde mit jedem gekoppelten Gerät (nacheinander). Ergebnis je
-  /// Fingerabdruck.
+  /// Eine Runde mit jedem gekoppelten Gerät (nacheinander), von den Relays
+  /// nur mit dem maßgeblichen ([activeRelayOf]). Ergebnis je Fingerabdruck.
   Future<Map<String, SyncReport>> syncAll() async {
     final reports = <String, SyncReport>{};
-    for (final peer in await peers()) {
+    final all = await peers();
+    final active = activeRelayOf(all);
+    for (final peer in all) {
+      // Weitere Relays nicht (vorerst gilt nur eines, [activeRelayOf]).
+      if (peer.isRelay && peer.fingerprint != active?.fingerprint) continue;
       reports[peer.fingerprint] = await syncWith(peer.fingerprint);
     }
     _dropRemovedClients(await peers());
@@ -263,10 +287,12 @@ final class DeviceMesh {
   /// Relay-Zeit übersprungen wurde.
   Future<MeshRound> syncRound() async {
     final all = await peers();
-    final relays = [
+    final active = activeRelayOf(all);
+    final relays = [if (active != null) active];
+    final ignoredRelays = {
       for (final p in all)
-        if (p.isRelay) p
-    ];
+        if (p.isRelay && p.fingerprint != active?.fingerprint) p.fingerprint
+    };
     final devices = [
       for (final p in all)
         if (!p.isRelay) p
@@ -360,7 +386,11 @@ final class DeviceMesh {
     if (!_routes.isClosed) _routes.add(route);
     final complete = ok && (relayOk || deviceReports.values.every((r) => r.ok));
     return MeshRound(
-        route: route, reports: reports, ok: ok, complete: complete);
+        route: route,
+        reports: reports,
+        ok: ok,
+        complete: complete,
+        ignoredRelays: ignoredRelays);
   }
 
   /// Auftrag für den [SyncScheduler]: eine Runde nach [syncRound]. Ein
@@ -414,15 +444,9 @@ final class DeviceMesh {
     if (last != null && _now() - last <= peerFallbackTtl.inMilliseconds) {
       return _lastRoute == MeshRoute.relay;
     }
-    final relays = [
-      for (final p in await peers())
-        if (p.isRelay) p.fingerprint
-    ];
-    if (relays.isEmpty) return false;
-    final timeout = probeTimeout ~/ 2;
-    final reachable = await Future.wait(
-        [for (final r in relays) _reachable(r, timeout: timeout)]);
-    return reachable.contains(true);
+    final relay = activeRelayOf(await peers());
+    if (relay == null) return false;
+    return _reachable(relay.fingerprint, timeout: probeTimeout ~/ 2);
   }
 
   Future<bool> _reachable(String fingerprint, {Duration? timeout}) {
