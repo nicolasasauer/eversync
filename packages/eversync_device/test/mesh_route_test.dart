@@ -60,6 +60,33 @@ void main() {
         }));
   }
 
+  test('activeRelayOf: dasselbe Relay unabhängig von der Reihenfolge', () {
+    DeviceRecord rec(String name, String role) {
+      final id = identityFor(name);
+      return DeviceRecord(
+        fingerprint: id.fingerprint,
+        certificatePem: id.certificatePem,
+        deviceId: name,
+        name: name,
+        addresses: const [],
+        role: role,
+      );
+    }
+
+    final records = [
+      rec('pi', relayRole),
+      rec('laptop', deviceRole),
+      rec('nas', relayRole),
+    ];
+    final expected = records
+        .where((r) => r.isRelay)
+        .map((r) => r.fingerprint)
+        .reduce((a, b) => a.compareTo(b) < 0 ? a : b);
+    expect(activeRelayOf(records)!.fingerprint, expected);
+    expect(activeRelayOf(records.reversed)!.fingerprint, expected);
+    expect(activeRelayOf([records[1]]), isNull);
+  });
+
   group('ohne Relay', () {
     test('allein: Weg none, Auftrag erfolgreich', () async {
       final a = await node('laptop');
@@ -327,12 +354,14 @@ void main() {
       await a.replica.set('lectures', 'l1', {'name': 'Analysis'});
       final watch = Stopwatch()..start();
       final round = await a.mesh.syncRound();
-      // Ohne gleichzeitige Prüfung wären es 5 × 0,5 s = 2,5 s allein für die
+      // Ohne gleichzeitige Prüfung wären es 3 × 0,5 s = 1,5 s allein für die
       // Prüfungen.
-      expect(watch.elapsed, lessThan(const Duration(milliseconds: 1800)));
+      expect(watch.elapsed, lessThan(const Duration(milliseconds: 1300)));
       expect(round.route, MeshRoute.p2p);
       expect(round.ok, isTrue);
-      expect(round.reports.length, 6);
+      // Nur das maßgebliche der drei Relays wird versucht (vorerst eines).
+      expect(round.reports.length, 4);
+      expect(round.ignoredRelays, hasLength(2));
       expect(await live.lecture('l1'), {'name': 'Analysis'});
       for (final s in held) {
         s.destroy();

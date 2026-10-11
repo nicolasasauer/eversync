@@ -260,4 +260,60 @@ void main() {
       }
     }
   });
+
+  group('höchstens ein Relay', () {
+    test('ein zweites Relay wird vor der Kopplung abgelehnt', () async {
+      final r1 = await relay();
+      final r2 = await TestRelay.start(name: 'nas');
+      relays.add(r2);
+      final laptop = await node('laptop');
+      await pairWithRelay(laptop, r1);
+
+      await expectLater(
+          pairWithRelay(laptop, r2), throwsA(isA<RelayAlreadyPaired>()));
+      // Nichts geändert: kein Eintrag hier, kein Eintrag beim zweiten Relay.
+      expect(await laptop.peerNames(), {'Raspberry Pi'});
+      expect(await relayEntities(r2), isEmpty);
+      expect(r2.server.gate.openInvitations, 1);
+    });
+
+    test('zwei Verbünde mit je eigenem Relay gekoppelt: alle nutzen dasselbe',
+        () async {
+      final r1 = await relay();
+      final r2 = await TestRelay.start(name: 'nas');
+      relays.add(r2);
+      final laptop = await node('laptop');
+      final handy = await node('handy');
+      await pairWithRelay(laptop, r1);
+      await pairWithRelay(handy, r2);
+      await pairDevices(laptop, handy);
+      await laptop.mesh.syncAll();
+      await handy.mesh.syncAll();
+
+      final active = r1.fingerprint.compareTo(r2.fingerprint) < 0 ? r1 : r2;
+      final other = identical(active, r1) ? r2 : r1;
+      final before = await relayEntities(other);
+
+      await laptop.replica.set('lectures', 'l1', {'name': 'Analysis'});
+      await handy.replica.set('lectures', 'l2', {'name': 'Physik'});
+      for (final n in [laptop, handy, laptop]) {
+        final round = await n.mesh.syncRound();
+        expect(round.route, MeshRoute.relay);
+        expect(round.reports.keys, contains(active.fingerprint));
+        expect(round.reports.keys, isNot(contains(other.fingerprint)));
+        expect(round.ignoredRelays, {other.fingerprint});
+      }
+      expect(await handy.lecture('l1'), {'name': 'Analysis'});
+      expect(await laptop.lecture('l2'), {'name': 'Physik'});
+      expect(await relayEntities(active),
+          containsAll({...await ids(laptop), ...await ids(handy)}));
+      // Das übergangene Relay bekommt nichts mehr.
+      expect(await relayEntities(other), before);
+      expect(await laptop.replica.pending(), isEmpty);
+
+      // Entfernt man es, ist die Lage wieder eindeutig.
+      await laptop.mesh.remove(other.fingerprint);
+      expect((await laptop.mesh.syncRound()).ignoredRelays, isEmpty);
+    });
+  });
 }

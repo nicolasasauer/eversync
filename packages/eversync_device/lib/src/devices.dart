@@ -93,6 +93,26 @@ final class DeviceRecord {
   Map<String, Object?> toJson() => {'fingerprint': fingerprint, ...toFields()};
 }
 
+/// Das maßgebliche Relay unter [records], oder `null`.
+///
+/// Vorerst gilt höchstens ein Relay je Verbund (entschieden 11.10.2026): Die
+/// Outbox gilt für alle Relays zusammen, ein zweites bekäme also nicht, was
+/// das erste schon bestätigt hat (auch kein Entfernen eines Geräts).
+/// `DeviceMesh.pair` lehnt ein zweites Relay deshalb ab. Kommen trotzdem
+/// zwei zusammen (zwei Verbünde mit je eigenem Relay werden gekoppelt), gilt
+/// auf allen Geräten dasselbe: das mit dem kleinsten Fingerabdruck. Die
+/// übrigen werden nicht synchronisiert, bis sie entfernt sind.
+DeviceRecord? activeRelayOf(Iterable<DeviceRecord> records) {
+  DeviceRecord? best;
+  for (final r in records) {
+    if (!r.isRelay) continue;
+    if (best == null || r.fingerprint.compareTo(best.fingerprint) < 0) {
+      best = r;
+    }
+  }
+  return best;
+}
+
 /// Rolle eines gewöhnlichen Geräts.
 const String deviceRole = 'device';
 

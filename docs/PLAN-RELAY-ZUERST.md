@@ -10,7 +10,7 @@ Ein Gerät synchronisiert mit dem Relay, solange es erreichbar ist, und nur sons
 | --- | --- |
 | Variante | Streng: p2p-Runden nur, wenn kein Relay erreicht wurde (entschieden 10.10.2026) |
 | Erreichbar | Relay beantwortet innerhalb von 3 s eine Anfrage ohne Anmeldung; danach läuft die normale Runde |
-| Mehrere Relays | Gleichrangig: alle erreichbaren Relays werden synchronisiert, p2p nur, wenn keines erreicht wurde |
+| Mehrere Relays | ~~Gleichrangig~~ Ersetzt am 11.10.2026: höchstens ein Relay je Verbund (Konzept, Abschnitt 6), weil die Outbox für alle Relays zusammen gilt |
 | Rückkehr nach Ausfall | Jede Runde versucht zuerst wieder das Relay, kein eigener Zustand nötig |
 | Uhren im p2p-Betrieb | Unverändert; die beiden **Offen**-Punkte aus Abschnitt 7 des Konzepts bleiben offen |
 

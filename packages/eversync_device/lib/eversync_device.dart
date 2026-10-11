@@ -19,11 +19,13 @@ export 'src/client.dart'
         DeviceTransport,
         PairingResult,
         PeerUnreachable,
+        RelayAlreadyPaired,
         fallbackHeader,
         pairWith;
 export 'src/devices.dart'
     show
         DeviceRecord,
+        activeRelayOf,
         deviceRole,
         readDevice,
         readDevices,
