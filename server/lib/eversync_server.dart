@@ -6,6 +6,16 @@ library;
 export 'src/admin.dart' show AdminServer;
 export 'src/admin_password.dart'
     show AdminPassword, loadOrCreateIdentity, minPasswordLength;
+export 'src/backup.dart'
+    show
+        BackupConfig,
+        BackupSchedule,
+        DataLock,
+        backupTime,
+        listBackups,
+        pruneBackups,
+        restoreBackup,
+        writeBackup;
 export 'src/cli.dart' show RunningServer, ServerConfig, runCli, startServer;
 export 'src/membership.dart'
     show RelayMembership, isValidNamespace, maxNamespaceLength;

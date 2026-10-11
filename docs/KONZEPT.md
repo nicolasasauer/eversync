@@ -262,7 +262,7 @@ Auslöser: App-Start, eigene Änderung (kurz entprellt), WebSocket-Hinweis, Netz
 
 **Der Pi ist ersetzbar**
 - Jedes Gerät hat seine Änderungen vollständig lokal. Ein neuer Server wird einfach von den Geräten neu befüllt.
-- Trotzdem: SSD statt SD-Karte, laufende Sicherung (Litestream oder nächtlicher Export auf ein anderes Gerät im Tailnet).
+- Trotzdem: SSD statt SD-Karte, laufende Sicherung. Umgesetzt (11.10.2026): Der Server sichert alle 24 h `relay.db` (im laufenden Betrieb, geprüft), Schlüssel und Passwort-Hash und behält 7 Sicherungen (`server/README.md`, „Sicherung“). `restore` vergibt eine neue Server-Kennung: Mit der alten hielten die Geräte das zurückgespielte Relay für unverändert, ihre Cursor stünden hinter dem Ende der Sicherung, und Änderungen danach gingen verloren (Test in `eversync_sqlite/test/relay_backup_test.dart`).
 - Grabsteine und Änderungen werden nur verdichtet, wenn alle bekannten Geräte über den betreffenden Stand hinaus sind.
 
 **Tests**
@@ -408,5 +408,6 @@ Umgesetzt in `eversync` (04.10.2026):
   - Weboberfläche auf eigenem Port: Admin-Passwort (beim ersten Start erzeugt, im Log, PBKDF2-gehasht, änderbar, `reset-admin-password`), Sitzungs-Cookie mit `Secure`/`HttpOnly`/`SameSite=Strict`, CSRF-Token, Prüfung des Ursprungs, höchstens 5 Fehlversuche pro Minute, kein JavaScript, strenge CSP. Einladung als QR-Code (SVG) und Code, Geräte je Namensraum, Entfernen mit Rückfrage.
   - Docker-Image `ghcr.io/nicolasasauer/eversync-server` (arm64, amd64), unprivilegierter Nutzer, Volume `/data`, sauberes Beenden bei `docker stop`. Die CI baut es bei jedem Lauf und veröffentlicht es nach einem Merge auf `main`.
   - Gefunden und behoben: Nach einem Neustart der Gegenstelle scheiterte die erste Anfrage an der gehaltenen Verbindung (der Client wiederholt jetzt einmal); der Server beendete sich bei SIGTERM nicht.
-  - Noch nicht: Rate-Limit pro Gerät, laufende Sicherung (siehe `server/README.md`), Verdichtung des Protokolls.
+  - Laufende Sicherung mit `backup`/`restore` (11.10.2026, `server/README.md`).
+  - Noch nicht: Rate-Limit pro Gerät, Verdichtung des Protokolls.
 - Aus Abschnitt 6 noch nicht umgesetzt: gzip, Prüfsumme pro Stapel, `/v1/digest`, `/v1/live`, Blobs.

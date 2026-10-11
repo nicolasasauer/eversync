@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:eversync/eversync.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -131,6 +132,110 @@ final class SqliteRelayStore implements RelayStore {
     });
     _tail = result.then((_) {}, onError: (Object _) {});
     return result;
+  }
+
+  /// Schreibt eine konsistente Kopie nach [path] (`VACUUM INTO`), zwischen
+  /// zwei Transaktionen und im laufenden Betrieb. [path] darf noch nicht
+  /// existieren. Die Kopie hat dieselbe Server-Kennung; zurückspielen nur
+  /// mit [restore], das eine neue vergibt.
+  Future<void> backupTo(String path) {
+    final result = _tail.then((_) {
+      if (_closed) throw StateError('Speicher ist geschlossen');
+      _db.execute('VACUUM INTO ?', [path]);
+    });
+    _tail = result.then((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  /// Spielt die Sicherung [from] als Relay-Datenbank [to] zurück und gibt
+  /// die neue Server-Kennung zurück.
+  ///
+  /// Die Kopie bekommt eine **neue** Server-Kennung. Mit der alten hielten
+  /// die Geräte das Relay für unverändert: Ihre Cursor stünden hinter dem
+  /// Ende der Sicherung, das Relay vergäbe dieselben `seq` erneut an andere
+  /// Änderungen, und die Geräte holten diese nie ab. Was seit der Sicherung
+  /// bestätigt wurde, läge außerdem in keiner Outbox mehr. Mit neuer
+  /// Kennung befüllen alle Geräte das Relay neu und holen alles ab; doppelt
+  /// Vorhandenes erkennt das Relay an der Änderungs-ID.
+  ///
+  /// Eine vorhandene Datei [to] (samt `-wal` und `-shm`) wird beiseite
+  /// gelegt (`<to>.vor-wiederherstellung-<zeit>`), nicht gelöscht. Das Relay
+  /// darf dabei nicht laufen. Wirft [StateError], wenn [from] keine
+  /// unversehrte Relay-Datenbank ist; [to] bleibt dann unverändert.
+  static String restore({required String from, required String to}) {
+    final staging = '$to.wiederherstellung';
+    _deleteDatabase(staging);
+    File(from).copySync(staging);
+    final String serverId;
+    try {
+      final db = sqlite3.open(staging);
+      try {
+        _check(db);
+        serverId = IdGenerator().next();
+        db.execute(
+            "UPDATE meta SET value = ? WHERE key = 'serverId'", [serverId]);
+        // Alles in die Datei schreiben, damit nur sie umbenannt werden muss.
+        db.execute('PRAGMA journal_mode = DELETE');
+      } finally {
+        db.dispose();
+      }
+    } catch (_) {
+      _deleteDatabase(staging);
+      rethrow;
+    }
+    if (File(to).existsSync()) {
+      final stamp = DateTime.now()
+          .toUtc()
+          .toIso8601String()
+          .replaceAll(RegExp(r'[:.]'), '-');
+      final aside = '$to.vor-wiederherstellung-$stamp';
+      for (final suffix in const ['', '-wal', '-shm']) {
+        final f = File('$to$suffix');
+        if (f.existsSync()) f.renameSync('$aside$suffix');
+      }
+    }
+    File(staging).renameSync(to);
+    return serverId;
+  }
+
+  /// Prüft, ob [db] eine unversehrte Relay-Datenbank ist.
+  static void _check(Database db) {
+    final app = db.select('PRAGMA application_id').single.columnAt(0) as int;
+    if (app != applicationId) {
+      throw StateError('Die Sicherung ist keine eversync-Relay-Datenbank');
+    }
+    final version = db.select('PRAGMA user_version').single.columnAt(0) as int;
+    if (version > schemaVersion) {
+      throw StateError('Die Sicherung stammt von einer neueren '
+          'eversync-Version (Schema $version)');
+    }
+    final result =
+        db.select('PRAGMA integrity_check').first.columnAt(0) as String;
+    if (result != 'ok') {
+      throw StateError('Die Sicherung ist beschädigt: $result');
+    }
+  }
+
+  /// Prüft eine Sicherung, ohne sie zu verändern (Kennung, Schema,
+  /// `PRAGMA integrity_check`). Gibt die Zahl der Änderungen zurück.
+  static int verifyBackup(String path) {
+    if (!File(path).existsSync()) {
+      throw StateError('Sicherung fehlt: $path');
+    }
+    final db = sqlite3.open(path, mode: OpenMode.readOnly);
+    try {
+      _check(db);
+      return db.select('SELECT count(*) FROM log').single.columnAt(0) as int;
+    } finally {
+      db.dispose();
+    }
+  }
+
+  static void _deleteDatabase(String path) {
+    for (final suffix in const ['', '-wal', '-shm', '-journal']) {
+      final f = File('$path$suffix');
+      if (f.existsSync()) f.deleteSync();
+    }
   }
 
   /// Wartet auf laufende Transaktionen und schließt die Datei.
