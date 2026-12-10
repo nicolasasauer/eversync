@@ -230,6 +230,7 @@ dart test
 - `test/cli_test.dart`: erster Start (Passwort im Log, Identität), Neustart
   mit derselben Identität, `reset-admin-password`, Dateirechte, Optionen
 - `test/backup_test.dart`: Sicherung vollständig und nur für den Besitzer
-  lesbar, Aufräumen, Zeitplan, Fehler nur im Log; Ende zu Ende mit echten
+  lesbar, Aufräumen, Zeitplan, Fehler nur im Log (auch bei unlesbarem
+  Ziel), vor- und nachgehende Uhr; Ende zu Ende mit echten
   Geräten: Sicherung im Betrieb, Ausfall, `restore`, weiter ohne neue
   Kopplung, nichts verloren; `restore` neben laufendem Server abgelehnt
