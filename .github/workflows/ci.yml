@@ -118,6 +118,29 @@ jobs:
       - run: dart analyze --fatal-infos
       - run: dart test
 
+  eversync_flutter:
+    name: packages/eversync_flutter (Flutter ${{ matrix.flutter }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.24 entspricht Dart 3.5 (Mindestversion), dazu die aktuelle.
+        flutter: ['3.24.5', stable]
+    defaults:
+      run:
+        working-directory: packages/eversync_flutter
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ matrix.flutter != 'stable' && matrix.flutter || '' }}
+          channel: stable
+      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-0
+      - run: flutter pub get
+      - run: dart format --output=none --set-exit-if-changed .
+      - run: flutter analyze --fatal-infos
+      - run: flutter test
+
   docker:
     name: Docker-Image (amd64, arm64)
     needs: [eversync, eversync_sqlite, eversync_device, eversync_server]

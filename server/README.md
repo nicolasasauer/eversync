@@ -35,8 +35,13 @@ services:
     restart: unless-stopped
     environment:
       EVERSYNC_NAME: Raspberry Pi
+      # Sicherung auf einen anderen Datenträger (siehe „Sicherung“).
+      EVERSYNC_BACKUP_DIR: /backups
     volumes:
       - eversync-data:/data
+      # z. B. USB-Stick oder Netzlaufwerk; muss für UID 10001 beschreibbar
+      # sein: sudo chown 10001 /mnt/usb/eversync-backups
+      - /mnt/usb/eversync-backups:/backups
 
 volumes:
   eversync-data:
@@ -103,6 +108,8 @@ Geräte ihr ganzes Protokoll hoch.
 ```
 eversync-server [serve] [Optionen]
 eversync-server reset-admin-password [--data DIR]
+eversync-server backup [--data DIR] [--backup-dir DIR]
+eversync-server restore <Sicherungsverzeichnis> [--data DIR]
 ```
 
 | Option | Umgebungsvariable | Standard |
@@ -114,6 +121,9 @@ eversync-server reset-admin-password [--data DIR]
 | `--name` | `EVERSYNC_NAME` | Rechnername |
 | `--address host:port` (mehrfach) | `EVERSYNC_ADDRESSES` (Komma) | automatisch: alle eigenen IPs, Tailscale zuerst |
 | `--max-drift-minutes` | `EVERSYNC_MAX_DRIFT_MINUTES` | `5` |
+| `--backup-dir` | `EVERSYNC_BACKUP_DIR` | `<data>/backups` |
+| `--backup-hours` | `EVERSYNC_BACKUP_HOURS` | `24` (`0` schaltet ab) |
+| `--backup-keep` | `EVERSYNC_BACKUP_KEEP` | `7` |
 
 `--address` braucht man nur, wenn die automatisch erkannten Adressen nicht
 stimmen (z. B. ohne Host-Netz im Container oder hinter einer
@@ -136,12 +146,62 @@ Im Datenverzeichnis:
 | `identity.json` | Schlüssel und Zertifikat des Relays (nur für den Besitzer lesbar) |
 | `admin.json` | Hash des Admin-Passworts (PBKDF2-SHA-256) |
 
-Geht `relay.db` verloren, ist nichts verloren: Jedes Gerät hat seine Daten
-vollständig und befüllt ein neues Relay von selbst. Geht `identity.json`
-verloren, hat das Relay einen neuen Fingerabdruck und muss neu gekoppelt
-werden. Eine Sicherung der beiden Dateien (z. B. nächtlich auf ein anderes
-Gerät) spart also nur Arbeit. Für eine konsistente Kopie von `relay.db`
-im laufenden Betrieb `sqlite3 relay.db ".backup kopie.db"` verwenden.
+Dazu `relay.lock`: Solange ein Server läuft, hält er diese Sperre. Ein
+zweiter Server auf demselben Verzeichnis und `restore` werden abgelehnt.
+
+Geht `relay.db` verloren, befüllen die Geräte ein neues Relay von selbst,
+aber nur mit dem, was sie noch haben. Ist ein Gerät verloren gegangen (Handy
+weg, App gelöscht), hat oft nur noch das Relay seine Änderungen. Geht
+`identity.json` verloren, hat das Relay einen neuen Fingerabdruck und alle
+Geräte müssen neu gekoppelt werden. Deshalb sichert der Server laufend.
+
+### Sicherung
+
+Der Server schreibt alle 24 Stunden eine Sicherung (beim Start sofort, wenn
+die letzte älter ist) und behält die neuesten 7:
+
+```
+<backup-dir>/eversync-20261011T031500123Z/
+  relay.db        konsistente Kopie im laufenden Betrieb (VACUUM INTO), geprüft
+  identity.json   Schlüssel des Relays
+  admin.json      Hash des Admin-Passworts
+```
+
+- Eine Sicherung entsteht erst in einem verborgenen Verzeichnis und wird
+  nach der Prüfung (`PRAGMA integrity_check`) umbenannt. Was `eversync-…`
+  heißt, ist vollständig.
+- Sie enthält den privaten Schlüssel und ist nur für den Besitzer lesbar
+  (Verzeichnis 0700, Dateien 0600). Wer sie anderswo ablegt, sollte das
+  beibehalten.
+- **Auf einen anderen Datenträger legen** (`--backup-dir`, im Container
+  `EVERSYNC_BACKUP_DIR` mit eigenem Volume, siehe oben). Liegt sie auf
+  derselben SD-Karte, hilft sie nur gegen eine kaputte Datei, nicht gegen
+  eine kaputte Karte.
+- Fehlschläge stehen im Log (`Sicherung fehlgeschlagen: …`), der Server
+  läuft weiter.
+- Sofort sichern, auch neben dem laufenden Server:
+  `docker exec eversync-server eversync-server backup`
+
+### Wiederherstellen
+
+```sh
+docker stop eversync-server
+docker run --rm -v eversync-data:/data -v /mnt/usb/eversync-backups:/backups \
+  ghcr.io/nicolasasauer/eversync-server restore /backups/eversync-20261011T031500123Z
+docker start eversync-server
+```
+
+`restore` spielt `relay.db`, Schlüssel und Passwort zurück und legt
+vorhandene Dateien mit der Endung `.vor-wiederherstellung-…` daneben. Die
+Geräte erkennen das Relay am Schlüssel wieder, eine neue Kopplung ist nicht
+nötig.
+
+Wichtig: `relay.db` bekommt dabei eine **neue Server-Kennung**. Die Geräte
+laden daraufhin alles hoch, was der Sicherung fehlt, und holen alles neu ab.
+Eine Kopie, die man von Hand zurückkopiert (etwa mit `sqlite3 .backup`),
+behielte die alte Kennung. Die Geräte hielten das Relay dann für
+unverändert, und Änderungen nach dem Zeitpunkt der Kopie gingen verloren.
+Deshalb immer `restore` verwenden.
 
 ## Ohne Docker
 
@@ -169,3 +229,8 @@ dart test
   Abmelden und Ablauf
 - `test/cli_test.dart`: erster Start (Passwort im Log, Identität), Neustart
   mit derselben Identität, `reset-admin-password`, Dateirechte, Optionen
+- `test/backup_test.dart`: Sicherung vollständig und nur für den Besitzer
+  lesbar, Aufräumen, Zeitplan, Fehler nur im Log (auch bei unlesbarem
+  Ziel), vor- und nachgehende Uhr; Ende zu Ende mit echten
+  Geräten: Sicherung im Betrieb, Ausfall, `restore`, weiter ohne neue
+  Kopplung, nichts verloren; `restore` neben laufendem Server abgelehnt

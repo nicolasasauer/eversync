@@ -8,22 +8,30 @@ import 'package:sqlite3/open.dart';
 
 import 'admin.dart';
 import 'admin_password.dart';
+import 'backup.dart';
 import 'relay_server.dart';
 
 /// Ein laufendes `eversync-server`: Relay und Weboberfläche.
 final class RunningServer {
-  RunningServer._(this.relay, this.admin, this._store);
+  RunningServer._(
+      this.relay, this.admin, this._store, this.backups, this._lock);
 
   final RelayServer relay;
   final AdminServer admin;
   final SqliteRelayStore _store;
 
+  /// Die laufende Sicherung.
+  final BackupSchedule backups;
+  final DataLock? _lock;
+
   /// Beendet beide Server und schließt die Datenbank (wartet laufende
-  /// Transaktionen ab).
+  /// Transaktionen und eine laufende Sicherung ab).
   Future<void> close() async {
+    await backups.stop();
     await admin.close();
     await relay.close();
     await _store.close();
+    _lock?.release();
   }
 }
 
@@ -37,6 +45,9 @@ final class ServerConfig {
     this.name,
     this.addresses = const [],
     this.maxDrift = const Duration(minutes: 5),
+    this.backupDir,
+    this.backupInterval = const Duration(hours: 24),
+    this.backupKeep = 7,
   });
 
   /// Verzeichnis für `relay.db`, `identity.json` und `admin.json`.
@@ -58,6 +69,21 @@ final class ServerConfig {
   final List<String> addresses;
 
   final Duration maxDrift;
+
+  /// Ziel der laufenden Sicherung (Standard: `<dataDir>/backups`).
+  final String? backupDir;
+
+  /// Abstand der Sicherungen; `null` schaltet sie ab.
+  final Duration? backupInterval;
+
+  /// Wie viele Sicherungen bleiben.
+  final int backupKeep;
+
+  BackupConfig get backup => BackupConfig(
+        dir: backupDir ?? '$dataDir/backups',
+        interval: backupInterval,
+        keep: backupKeep,
+      );
 }
 
 /// Startet Relay und Weboberfläche. Beim ersten Start entstehen Identität
@@ -67,6 +93,17 @@ Future<RunningServer> startServer(ServerConfig config,
   final out = log ?? _defaultLog;
   useSystemSqlite();
   final dir = Directory(config.dataDir)..createSync(recursive: true);
+  final lock = DataLock.acquire(dir.path);
+  try {
+    return await _start(config, dir, lock, out);
+  } catch (_) {
+    lock.release();
+    rethrow;
+  }
+}
+
+Future<RunningServer> _start(ServerConfig config, Directory dir, DataLock lock,
+    void Function(String message) out) async {
   final name = config.name ?? Platform.localHostname;
   final identity =
       loadOrCreateIdentity('${dir.path}/identity.json', name: name);
@@ -99,7 +136,16 @@ Future<RunningServer> startServer(ServerConfig config,
         'Weboberfläche https://<adresse>:${admin.port}');
     out('Adressen: ${(await relay.addresses()).join(', ')}');
     out('Fingerabdruck (im Browser zu vergleichen): ${identity.fingerprint}');
-    return RunningServer._(relay, admin, store);
+    final backups = BackupSchedule(
+        config: config.backup, store: store, dataDir: dir.path, log: out);
+    if (config.backupInterval == null) {
+      out('Laufende Sicherung abgeschaltet.');
+    } else {
+      out('Sicherung alle ${config.backupInterval!.inHours} h nach '
+          '${config.backup.dir} (die neuesten ${config.backupKeep} bleiben).');
+      backups.start();
+    }
+    return RunningServer._(relay, admin, store, backups, lock);
   } catch (_) {
     await relay?.close();
     await store.close();
@@ -131,6 +177,15 @@ Future<int> runCli(List<String> arguments,
     ..addOption('max-drift-minutes',
         help: 'Erlaubter Uhrvorlauf der Geräte',
         defaultsTo: _env('EVERSYNC_MAX_DRIFT_MINUTES', '5'))
+    ..addOption('backup-dir',
+        help: 'Ziel der laufenden Sicherung (Standard: <data>/backups)',
+        defaultsTo: Platform.environment['EVERSYNC_BACKUP_DIR'])
+    ..addOption('backup-hours',
+        help: 'Abstand der Sicherungen in Stunden, 0 schaltet sie ab',
+        defaultsTo: _env('EVERSYNC_BACKUP_HOURS', '24'))
+    ..addOption('backup-keep',
+        help: 'Wie viele Sicherungen bleiben',
+        defaultsTo: _env('EVERSYNC_BACKUP_KEEP', '7'))
     ..addFlag('help', abbr: 'h', negatable: false, help: 'Diese Hilfe');
 
   final ArgResults args;
@@ -145,8 +200,17 @@ Future<int> runCli(List<String> arguments,
     return 0;
   }
   final dataDir = args.option('data')!;
+  final backupDir = args.option('backup-dir') ?? '$dataDir/backups';
   final command = args.rest.isEmpty ? 'serve' : args.rest.first;
   switch (command) {
+    case 'backup':
+      return _backupNow(dataDir, backupDir, out);
+    case 'restore':
+      if (args.rest.length != 2) {
+        out('Aufruf: eversync-server restore <Sicherungsverzeichnis>');
+        return 64;
+      }
+      return _restore(args.rest[1], dataDir, out);
     case 'reset-admin-password':
       Directory(dataDir).createSync(recursive: true);
       final password = AdminPassword.reset('$dataDir/admin.json');
@@ -163,8 +227,18 @@ Future<int> runCli(List<String> arguments,
   final port = int.tryParse(args.option('port')!);
   final adminPort = int.tryParse(args.option('admin-port')!);
   final drift = int.tryParse(args.option('max-drift-minutes')!);
-  if (port == null || adminPort == null || drift == null || drift < 1) {
-    out('Ungültige Zahl bei --port, --admin-port oder --max-drift-minutes.');
+  final backupHours = int.tryParse(args.option('backup-hours')!);
+  final backupKeep = int.tryParse(args.option('backup-keep')!);
+  if (port == null ||
+      adminPort == null ||
+      drift == null ||
+      drift < 1 ||
+      backupHours == null ||
+      backupHours < 0 ||
+      backupKeep == null ||
+      backupKeep < 1) {
+    out('Ungültige Zahl bei --port, --admin-port, --max-drift-minutes, '
+        '--backup-hours oder --backup-keep.');
     return 64;
   }
   final addresses = [
@@ -183,6 +257,9 @@ Future<int> runCli(List<String> arguments,
       name: args.option('name'),
       addresses: addresses,
       maxDrift: Duration(minutes: drift),
+      backupDir: backupDir,
+      backupInterval: backupHours == 0 ? null : Duration(hours: backupHours),
+      backupKeep: backupKeep,
     ),
     log: out,
   );
@@ -190,6 +267,54 @@ Future<int> runCli(List<String> arguments,
   out('Wird beendet …');
   await server.close();
   return 0;
+}
+
+/// `eversync-server backup`: eine Sicherung sofort, auch neben einem
+/// laufenden Server (eigene Verbindung, WAL).
+Future<int> _backupNow(
+    String dataDir, String backupDir, void Function(String) out) async {
+  useSystemSqlite();
+  if (!File('$dataDir/$relayDbFile').existsSync()) {
+    out('Keine Relay-Datenbank in $dataDir.');
+    return 1;
+  }
+  final store = SqliteRelayStore.open('$dataDir/$relayDbFile');
+  try {
+    final path =
+        await writeBackup(store: store, dataDir: dataDir, backupDir: backupDir);
+    out('Sicherung geschrieben: $path');
+    return 0;
+  } catch (e) {
+    out('Sicherung fehlgeschlagen: $e');
+    return 1;
+  } finally {
+    await store.close();
+  }
+}
+
+/// `eversync-server restore <dir>`: nur bei gestopptem Server.
+int _restore(String from, String dataDir, void Function(String) out) {
+  useSystemSqlite();
+  final DataLock lock;
+  try {
+    lock = DataLock.acquire(dataDir);
+  } on StateError catch (e) {
+    out(e.message);
+    return 1;
+  }
+  try {
+    final serverId = restoreBackup(from: from, dataDir: dataDir);
+    out('Sicherung $from zurückgespielt (neue Server-Kennung $serverId).');
+    out('Die Geräte laden beim nächsten Sync alles hoch, was dem Relay seit '
+        'der Sicherung fehlt. Alte Dateien liegen mit der Endung '
+        '".vor-wiederherstellung-…" daneben.');
+    return 0;
+  } catch (e) {
+    out('Wiederherstellen fehlgeschlagen: $e');
+    return 1;
+  } finally {
+    lock.release();
+  }
 }
 
 /// `package:sqlite3` lädt unter Linux `libsqlite3.so`, das es nur mit dem
@@ -209,7 +334,9 @@ void useSystemSqlite() {
 String _usage(ArgParser parser) => 'eversync-server [Befehl] [Optionen]\n\n'
     'Befehle:\n'
     '  serve                  Relay und Weboberfläche starten (Standard)\n'
-    '  reset-admin-password   Neues Admin-Passwort erzeugen und ausgeben\n\n'
+    '  reset-admin-password   Neues Admin-Passwort erzeugen und ausgeben\n'
+    '  backup                 Sofort eine Sicherung schreiben\n'
+    '  restore <Verzeichnis>  Sicherung zurückspielen (Server gestoppt)\n\n'
     'Optionen (auch als Umgebungsvariable EVERSYNC_…):\n${parser.usage}';
 
 String _env(String key, String fallback) =>
