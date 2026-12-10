@@ -1,0 +1,42 @@
+{
+  "changes": [
+    {
+      "id": "01JABCDEF0123456789ABCDEFG",
+      "app": "focus-flow",
+      "collection": "sessions",
+      "entity": "s-42",
+      "op": "set",
+      "fields": {
+        "note": "Analysis",
+        "minutes": 25,
+        "tags": [
+          "mathe",
+          null,
+          1.5,
+          true
+        ],
+        "detail": {
+          "room": "HS 1"
+        }
+      },
+      "hlc": "2026-10-04T08:15:30.123Z-0001-laptop",
+      "device": "laptop",
+      "schema": 3,
+      "seq": 1
+    },
+    {
+      "id": "01JABCDEF0123456789ABCDEFJ",
+      "app": "focus-flow",
+      "collection": "sessions",
+      "entity": "s-42",
+      "op": "delete",
+      "fields": {},
+      "hlc": "2026-10-04T09:00:00.000Z-0000-laptop",
+      "device": "laptop",
+      "schema": 3,
+      "seq": 2
+    }
+  ],
+  "lastSeq": 2,
+  "more": false
+}

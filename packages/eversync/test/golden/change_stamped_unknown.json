@@ -1,0 +1,15 @@
+{
+  "id": "01JABCDEF0123456789ABCDEFH",
+  "app": "focus-flow",
+  "collection": "sessions",
+  "entity": "s-42",
+  "op": "inc",
+  "fields": {"minutes": 5},
+  "hlc": "2026-10-04T08:15:30.123Z-00ff-handy",
+  "device": "handy",
+  "schema": 4,
+  "receivedAt": "2026-10-04T08:15:31.000Z",
+  "maxDrift": 300000,
+  "enc": {"keyId": 17, "alg": "future"},
+  "signature": "abc"
+}
