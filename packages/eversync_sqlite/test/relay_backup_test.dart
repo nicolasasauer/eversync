@@ -100,6 +100,21 @@ void main() {
       expect(await logIds(old), ['a', 'b', 'c']);
     });
 
+    test('Quelle mit -wal (z. B. von Hand kopiert): nichts fehlt', () async {
+      final store = SqliteRelayStore.open(path('live.db'));
+      addTearDown(store.close);
+      final relay = Relay(storage: store, clock: () => baseMillis);
+      for (var i = 0; i < 5; i++) {
+        await relay.push([change('c$i')]);
+      }
+      // Kleine Schreibvorgänge stehen noch in live.db-wal.
+      expect(File(path('live.db-wal')).lengthSync(), greaterThan(0));
+      SqliteRelayStore.restore(from: path('live.db'), to: path('relay.db'));
+      expect(SqliteRelayStore.verifyBackup(path('relay.db')), 5);
+      expect(
+          File(path('relay.db.wiederherstellung-wal')).existsSync(), isFalse);
+    });
+
     test('keine Relay-Datenbank oder beschädigt: Fehler, Ziel unverändert',
         () async {
       final store = SqliteRelayStore.open(path('relay.db'));

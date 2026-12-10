@@ -160,12 +160,18 @@ final class SqliteRelayStore implements RelayStore {
   ///
   /// Eine vorhandene Datei [to] (samt `-wal` und `-shm`) wird beiseite
   /// gelegt (`<to>.vor-wiederherstellung-<zeit>`), nicht gelöscht. Das Relay
-  /// darf dabei nicht laufen. Wirft [StateError], wenn [from] keine
+  /// darf dabei nicht laufen. Liegt neben [from] eine `-wal`-Datei, wird sie
+  /// mit übernommen. Wirft [StateError], wenn [from] keine
   /// unversehrte Relay-Datenbank ist; [to] bleibt dann unverändert.
   static String restore({required String from, required String to}) {
     final staging = '$to.wiederherstellung';
     _deleteDatabase(staging);
     File(from).copySync(staging);
+    // Eine Sicherung aus `backupTo` ist eine einzelne Datei. Wurde eine
+    // Relay-Datenbank von Hand kopiert, steht das Neueste womöglich noch in
+    // `-wal`; SQLite übernimmt es beim Öffnen der Kopie.
+    final wal = File('$from-wal');
+    if (wal.existsSync()) wal.copySync('$staging-wal');
     final String serverId;
     try {
       final db = sqlite3.open(staging);

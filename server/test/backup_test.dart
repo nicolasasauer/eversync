@@ -103,6 +103,83 @@ void main() {
       await schedule(path('kein-verzeichnis')).check();
       expect(log.last, startsWith('Sicherung fehlgeschlagen'));
     });
+
+    test('Ziel nicht lesbar: Fehler nur im Log, kein Absturz', () async {
+      // Vorher warf das Auflisten außerhalb von try; `start()` ruft check()
+      // ohne await auf, der Fehler hätte den Server beendet. Als root lässt
+      // sich ein unlesbares Verzeichnis nicht herstellen, daher die
+      // Auflistung über den Parameter `list`.
+      final store = dataDir();
+      addTearDown(store.close);
+      final log = <String>[];
+      final s = BackupSchedule(
+        config: BackupConfig(dir: path('backups')),
+        store: store,
+        dataDir: path('data'),
+        log: log.add,
+        list: (dir) => throw FileSystemException('Directory listing failed',
+            dir, const OSError('Permission denied', 13)),
+      );
+      await s.check();
+      expect(log.single, startsWith('Sicherung fehlgeschlagen'));
+    });
+
+    test('Uhr lief vor: danach weiter täglich, Vordatiertes geht zuerst',
+        () async {
+      final store = dataDir();
+      addTearDown(store.close);
+      final log = <String>[];
+      var now = DateTime.utc(2030, 1, 1);
+      final s = BackupSchedule(
+        config: BackupConfig(dir: path('backups'), keep: 2),
+        store: store,
+        dataDir: path('data'),
+        log: log.add,
+        now: () => now,
+      );
+      await s.check(); // mit falscher Uhr: eversync-2030…
+      now = DateTime.utc(2026, 10, 11, 12); // Uhr korrigiert
+      await s.check();
+      expect(
+          [for (final d in listBackups(path('backups'))) backupTime(d)!.year],
+          containsAll([2026, 2030]));
+      now = now.add(const Duration(hours: 25));
+      await s.check();
+      // keep: 2 → die vordatierte (in Wahrheit älteste) ist weg, die beiden
+      // echten bleiben.
+      expect([for (final d in listBackups(path('backups'))) backupTime(d)],
+          [DateTime.utc(2026, 10, 11, 12), DateTime.utc(2026, 10, 12, 13)]);
+      expect(log.where((l) => l.startsWith('Sicherung geschrieben')),
+          hasLength(3));
+    });
+
+    test('Uhr springt zurück: eine neue Sicherung, nicht bei jeder Prüfung',
+        () async {
+      final store = dataDir();
+      addTearDown(store.close);
+      var now = DateTime.utc(2026, 10, 11, 12);
+      final s = BackupSchedule(
+        config: BackupConfig(dir: path('backups')),
+        store: store,
+        dataDir: path('data'),
+        log: (_) {},
+        now: () => now,
+      );
+      await s.check();
+      now = DateTime.utc(2026, 10, 1); // zehn Tage zurück
+      await s.check(); // die vom 11. gilt als vordatiert: fällig
+      for (var i = 0; i < 5; i++) {
+        now = now.add(const Duration(hours: 1));
+        await s.check();
+      }
+      expect(listBackups(path('backups')), hasLength(2));
+    });
+  });
+
+  test('pruneBackups: leeres oder fehlendes Verzeichnis', () {
+    Directory(path('leer')).createSync();
+    expect(pruneBackups(path('leer'), keep: 3), isEmpty);
+    expect(pruneBackups(path('fehlt'), keep: 3), isEmpty);
   });
 
   group('Ende zu Ende', () {

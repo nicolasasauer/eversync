@@ -87,9 +87,27 @@ List<Directory> listBackups(String backupDir) {
   ]..sort((a, b) => _name(a).compareTo(_name(b)));
 }
 
+/// Wie weit eine Sicherung in der Zukunft liegen darf, bevor sie als
+/// vordatiert gilt (Uhr lief beim Schreiben vor oder läuft jetzt nach).
+const Duration backupClockTolerance = Duration(hours: 1);
+
+/// Ob [backup] nach seinem Namen später als [now] (plus
+/// [backupClockTolerance]) entstanden ist. Das geht nur mit einer falschen
+/// Uhr; in Wahrheit ist so eine Sicherung älter als jede, die jetzt
+/// entsteht.
+bool isPostdated(Directory backup, DateTime now) {
+  final t = backupTime(backup);
+  return t != null && t.isAfter(now.add(backupClockTolerance));
+}
+
 /// Löscht alle bis auf die [keep] neuesten Sicherungen und liegen
 /// gebliebene halbe (nach einem Absturz). Gibt die gelöschten zurück.
-List<String> pruneBackups(String backupDir, {required int keep}) {
+///
+/// Vordatierte Sicherungen ([isPostdated]) gelten als die ältesten und
+/// gehen zuerst. Sonst bliebe eine einmal mit vorgehender Uhr geschriebene
+/// Sicherung für immer „die neueste“ und verdrängte die echten.
+List<String> pruneBackups(String backupDir,
+    {required int keep, DateTime? now}) {
   final removed = <String>[];
   final root = Directory(backupDir);
   if (!root.existsSync()) return removed;
@@ -98,8 +116,14 @@ List<String> pruneBackups(String backupDir, {required int keep}) {
       e.deleteSync(recursive: true);
     }
   }
+  final at = now ?? DateTime.now();
   final all = listBackups(backupDir);
-  for (final d in all.take(all.length - keep.clamp(1, all.length))) {
+  final ordered = [
+    ...all.where((d) => isPostdated(d, at)),
+    ...all.where((d) => !isPostdated(d, at)),
+  ];
+  final excess = ordered.length - (keep < 1 ? 1 : keep);
+  for (final d in ordered.take(excess < 0 ? 0 : excess)) {
     d.deleteSync(recursive: true);
     removed.add(d.path);
   }
@@ -149,8 +173,11 @@ final class BackupSchedule {
     required void Function(String message) log,
     this.checkEvery = const Duration(hours: 1),
     DateTime Function()? now,
+    // Nur für Tests: Auflistung der Sicherungen ersetzen.
+    List<Directory> Function(String dir) list = listBackups,
   })  : _log = log,
-        _now = now ?? DateTime.now;
+        _now = now ?? DateTime.now,
+        _list = list;
 
   final BackupConfig config;
   final SqliteRelayStore store;
@@ -158,6 +185,7 @@ final class BackupSchedule {
   final Duration checkEvery;
   final void Function(String message) _log;
   final DateTime Function() _now;
+  final List<Directory> Function(String dir) _list;
   Timer? _timer;
   Future<void>? _running;
 
@@ -177,13 +205,22 @@ final class BackupSchedule {
   Future<void> _check() async {
     final interval = config.interval;
     if (interval == null) return;
-    final backups = listBackups(config.dir);
-    final newest = backups.isEmpty ? null : backupTime(backups.last);
-    if (newest != null && _now().difference(newest) < interval) return;
+    // Alles im try: start() ruft check() ohne await auf, ein Fehler hier
+    // (z. B. Ziel nicht lesbar) beendete sonst den ganzen Server.
     try {
+      final now = _now();
+      // Vordatierte zählen nicht: Mit ihnen fiele die Sicherung aus, bis
+      // die Uhr deren Zeitpunkt erreicht hat.
+      final recent = _list(config.dir).where((d) {
+        final t = backupTime(d);
+        return t != null &&
+            !isPostdated(d, now) &&
+            now.difference(t) < interval;
+      });
+      if (recent.isNotEmpty) return;
       final path = await writeBackup(
-          store: store, dataDir: dataDir, backupDir: config.dir, now: _now());
-      final removed = pruneBackups(config.dir, keep: config.keep);
+          store: store, dataDir: dataDir, backupDir: config.dir, now: now);
+      final removed = pruneBackups(config.dir, keep: config.keep, now: now);
       _log('Sicherung geschrieben: $path'
           '${removed.isEmpty ? '' : ' (${removed.length} alte entfernt)'}');
     } catch (e) {
