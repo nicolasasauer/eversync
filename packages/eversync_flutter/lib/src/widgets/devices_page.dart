@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:eversync/eversync.dart';
 import 'package:eversync_device/eversync_device.dart';
+// Ab Flutter 3.47 heißt das Paket `material_ui`; das gibt es unter der
+// Mindestversion 3.24 nicht. Umstellen, wenn die Mindestversion steigt.
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
 import '../ever_sync.dart';
