@@ -92,6 +92,19 @@ void main() {
       expect(() => Change.fromJson(json), throwsFormatException);
     });
 
+    test('enc ist reserviert: bleibt erhalten, fields wird angewandt',
+        () async {
+      final json = golden('change_stamped_unknown.json');
+      final c = Change.fromJson(json);
+      expect(c.extra['enc'], {'keyId': 17, 'alg': 'future'});
+      // Durch Relay und zurück: unverändert.
+      final relay = Relay();
+      await relay.push([c]);
+      final back = (await relay.pull(app: c.app)).changes.single;
+      expect(back.extra['enc'], c.extra['enc']);
+      expect(back.fields, {'minutes': 5});
+    });
+
     test('seq gehört nicht zur Änderung', () {
       final json = {...golden('change_set.json'), 'seq': 99};
       final c = Change.fromJson(json);

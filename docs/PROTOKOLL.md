@@ -53,6 +53,8 @@ Hintergrund und Begründungen: `docs/KONZEPT.md`, Abschnitte 5–8.
 
 **Zukunftsdatiert** ist eine Änderung mit `hlc.millis > receivedAt + maxDrift`. Sie geht in Quarantäne (Konzept, Abschnitt 7) statt ihren Wert durchzusetzen.
 
+**Reserviert: `enc` (Ende-zu-Ende-Verschlüsselung, entschieden 10.12.2026).** Der Schlüssel `enc` ist für verschlüsselte Inhalte vorgesehen und wird in v1 von niemandem erzeugt. Geplante Form: ein Objekt mit mindestens `keyId` (Schlüssel des Namensraums) und dem Chiffrat; `fields` bleibt dann leer. Schon jetzt gilt: Eine Änderung mit `enc` wird wie jede andere gespeichert, gestempelt und weitergereicht, `enc` bleibt unverändert erhalten, und wer sie nicht entschlüsseln kann, wendet nur `fields` an. App-eigene Schlüssel dürfen nicht `enc` heißen.
+
 Eine Änderung, die diese Form verletzt oder als JSON größer als 256 KiB ist (`Relay.maxChangeBytes`), wird mit Grund abgelehnt (`rejected`), der Rest des Stapels wird trotzdem angenommen. Große Inhalte gehören später in Blobs.
 
 ## 3. Sync-Endpunkte (Relay und Geräte)

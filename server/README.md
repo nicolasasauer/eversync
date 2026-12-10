@@ -203,6 +203,15 @@ behielte die alte Kennung. Die Geräte hielten das Relay dann für
 unverändert, und Änderungen nach dem Zeitpunkt der Kopie gingen verloren.
 Deshalb immer `restore` verwenden.
 
+Bekannte Grenze (bis nach 1.0): Wer zum Relay gehört, steht in `relay.db`.
+Nach `restore` gilt deshalb die Geräteliste vom Zeitpunkt der Sicherung,
+bis das erste Gerät das Relay neu befüllt hat. Ein Gerät, das **nach** der
+Sicherung entfernt wurde, ist bis dahin wieder zugelassen; eines, das nach
+der Sicherung gekoppelt wurde, wird bis dahin abgewiesen und muss, wenn es
+das einzige ist, neu gekoppelt werden. Deshalb nach `restore` zuerst ein
+anderes, länger gekoppeltes Gerät synchronisieren lassen und ein verlorenes
+Gerät danach in der Weboberfläche erneut entfernen.
+
 ## Ohne Docker
 
 ```sh
