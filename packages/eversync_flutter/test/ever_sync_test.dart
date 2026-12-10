@@ -2,6 +2,7 @@
 @TestOn('vm')
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:eversync_flutter/eversync_flutter.dart';
@@ -146,5 +147,53 @@ void main() {
     a.didChangeAppLifecycleState(AppLifecycleState.resumed);
     expect(a.scheduler.isActive, isTrue);
     expect((await run).reason, SyncReason.resume);
+  });
+
+  test('nach close: syncNow wirft StateError, pair/remove ohne Folgefehler',
+      () async {
+    final a = await start('laptop');
+    await a.close();
+    open.remove(a);
+    // Vorher: FlutterError aus dem schon freigegebenen ValueNotifier.
+    expect(a.syncNow, throwsStateError);
+  });
+
+  test('Netzwechsel: networkChanges löst eine Runde aus, nicht im Hintergrund',
+      () async {
+    final network = StreamController<Object?>.broadcast();
+    addTearDown(network.close);
+    final a = await EverSync.open(
+      schema: schema,
+      deviceName: 'laptop',
+      directory: '${dir.path}/laptop',
+      observeLifecycle: false,
+      bindAddress: InternetAddress.loopbackIPv4,
+      addresses: (port) async => ['127.0.0.1:$port'],
+      schedule: const SyncSchedule(
+        onStart: false,
+        afterLocalChange: null,
+        afterArrival: null,
+        foregroundInterval: null,
+        afterPoke: Duration(milliseconds: 10),
+      ),
+      networkChanges: network.stream,
+    );
+    open.add(a);
+    final runs = <SyncReason>[];
+    a.scheduler.runs.listen((r) => runs.add(r.reason));
+
+    a.scheduler.start();
+    a.didChangeAppLifecycleState(AppLifecycleState.paused);
+    network.add(null);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(runs, isEmpty);
+
+    final resumed = a.scheduler.runs.first;
+    a.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    expect((await resumed).reason, SyncReason.resume);
+    final poked = a.scheduler.runs.first;
+    network.add(null);
+    expect((await poked).reason, SyncReason.poke);
+    expect(runs, [SyncReason.resume, SyncReason.poke]);
   });
 }

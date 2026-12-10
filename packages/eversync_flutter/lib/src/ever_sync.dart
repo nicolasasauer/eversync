@@ -76,7 +76,8 @@ final class EverSyncState {
 /// Lebenszyklus: Geht die App in den Hintergrund
 /// ([AppLifecycleState.paused]), hält der Planer an; kommt sie zurück, läuft
 /// sofort eine Runde. Auf dem Desktop läuft der Sync, solange die App offen
-/// ist. Hintergrund-Sync des Betriebssystems und Netzwechsel kommen später.
+/// ist. Netzwechsel meldet die App über `networkChanges` ([open]);
+/// Hintergrund-Sync des Betriebssystems kommt später.
 final class EverSync with WidgetsBindingObserver {
   EverSync._(this.replica, this.mesh, this.scheduler, this._store,
       this.directory, this._observeLifecycle) {
@@ -97,6 +98,11 @@ final class EverSync with WidgetsBindingObserver {
   /// damit gekoppelte Geräte das Gerät unter der bekannten Adresse finden.
   /// [observeLifecycle]: an den App-Lebenszyklus koppeln (Standard: ja, in
   /// Tests ohne `WidgetsBinding` abschalten).
+  /// [networkChanges]: ein Ereignis je Netzwechsel (z. B.
+  /// `Connectivity().onConnectivityChanged` aus `connectivity_plus`). Danach
+  /// folgt eine Runde wie nach einem Hinweis (`SyncSchedule.afterPoke`,
+  /// entprellt, nicht im Hintergrund). Das Paket bringt dafür keine eigene
+  /// Abhängigkeit mit.
   static Future<EverSync> open({
     required SyncSchema schema,
     required String deviceName,
@@ -107,6 +113,7 @@ final class EverSync with WidgetsBindingObserver {
     bool startScheduler = true,
     Future<List<String>> Function(int port)? addresses,
     Object? bindAddress,
+    Stream<Object?>? networkChanges,
   }) async {
     useSystemSqliteOnLinux();
     final dir = directory ??
@@ -136,7 +143,7 @@ final class EverSync with WidgetsBindingObserver {
       final scheduler = SyncScheduler(
         replica: replica,
         outcomeJobs: [mesh.outcomeJob],
-        triggers: [mesh.pokes],
+        triggers: [mesh.pokes, if (networkChanges != null) networkChanges],
         schedule: schedule,
       );
       final sync =
@@ -203,6 +210,7 @@ final class EverSync with WidgetsBindingObserver {
   /// Eine Runde sofort (z. B. „Jetzt synchronisieren“ oder nach dem
   /// Koppeln). Läuft schon eine, folgt genau eine weitere.
   Future<SyncRun> syncNow() {
+    if (_closed) throw StateError('EverSync ist geschlossen');
     _state.value = _snapshot(running: true);
     return scheduler.syncNow();
   }
@@ -221,7 +229,7 @@ final class EverSync with WidgetsBindingObserver {
   Future<DeviceRecord> pair(PairingTarget target) async {
     final record = await mesh.pair(target);
     await _refresh();
-    unawaited(syncNow());
+    if (!_closed) unawaited(syncNow());
     return record;
   }
 
@@ -230,7 +238,7 @@ final class EverSync with WidgetsBindingObserver {
   Future<void> remove(String fingerprint) async {
     await mesh.remove(fingerprint);
     await _refresh();
-    unawaited(syncNow());
+    if (!_closed) unawaited(syncNow());
   }
 
   /// Einladung für ein neues Gerät (QR-Code und Code).

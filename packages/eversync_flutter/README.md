@@ -52,6 +52,18 @@ await sync.close();
   (`AppLifecycleState.paused`), hält der Planer an. Kommt sie zurück, läuft
   sofort eine Runde. Auf dem Desktop läuft der Sync, solange die App offen
   ist.
+- **Netzwechsel:** Die App reicht ein Ereignis je Wechsel als
+  `networkChanges` herein; danach folgt (entprellt, nur im Vordergrund) eine
+  Runde. Das Paket bringt dafür keine Abhängigkeit mit, z. B. mit
+  `connectivity_plus`:
+
+  ```dart
+  final sync = await EverSync.open(
+    schema: schema,
+    deviceName: 'Pixel 8',
+    networkChanges: Connectivity().onConnectivityChanged,
+  );
+  ```
 
 `sync.state` (`ValueListenable<EverSyncState>`) fasst für die Oberfläche
 zusammen: läuft gerade, letzte Runde, Weg (Relay oder direkt), gekoppelte
@@ -99,10 +111,23 @@ Future<String?> scanWithCamera(BuildContext context) =>
 - **Windows, Linux:** SQLite über `sqlite3_flutter_libs`; unter Linux
   notfalls das des Systems (`libsqlite3-0` genügt, `useSystemSqliteOnLinux`).
 
+### Achtung: Datensicherung des Systems
+
+Android (Auto Backup) und iOS (iCloud-Backup) sichern das Verzeichnis von
+`EverSync.open` standardmäßig mit. Wird so eine Sicherung auf ein **zweites**
+Gerät zurückgespielt, während das alte weiterläuft, gibt es zwei Geräte mit
+demselben Schlüssel, derselben Gerätekennung und derselben Speicher-Kennung.
+Für die anderen Geräte sind sie eins; deren Cursor passen dann nur zu einem
+der beiden, Änderungen des anderen können unbemerkt übersprungen werden.
+Bis das geklärt ist (siehe `docs/KONZEPT.md`, „Ablage des
+Geräteschlüssels“), in der App ausschließen, unter Android z. B. mit
+`android:dataExtractionRules`/`android:fullBackupContent` und einer Regel
+`<exclude domain="file" path="eversync/" />`.
+
 ## Noch nicht
 
 Hintergrund-Sync des Betriebssystems (WorkManager, `BGAppRefreshTask`),
-Netzwechsel, Gerätesuche im WLAN (mDNS). Siehe `docs/KONZEPT.md`,
+Gerätesuche im WLAN (mDNS). Siehe `docs/KONZEPT.md`,
 Abschnitt 8.
 
 ## Tests
@@ -113,7 +138,8 @@ flutter test
 
 - `test/ever_sync_test.dart`: Identität, Gerätekennung, Port und Daten über
   Neustarts, belegter Port, Koppeln per QR-Code und Code mit echtem TLS auf
-  Loopback, Zustand für die Oberfläche, zwei Relays, Lebenszyklus
+  Loopback, Zustand für die Oberfläche, zwei Relays, Lebenszyklus,
+  Netzwechsel, Aufrufe nach `close`
 - `test/widgets_test.dart`: „Powered by EverSync“, Statustexte, QR-Code,
   Geräteseite (Geräte, übergangenes Relay, Einladung, Verbinden mit Fehlern,
   Entfernen)
