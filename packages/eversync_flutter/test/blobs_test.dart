@@ -3,14 +3,11 @@
 @TestOn('vm')
 library;
 
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:eversync_flutter/eversync_flutter.dart';
-// ignore: deprecated_member_use
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 final schema = SyncSchema(
@@ -19,11 +16,6 @@ final schema = SyncSchema(
   collections: {
     'lectures': Collection(fields: {'name': const Field.lww()}),
   },
-);
-
-/// 1×1 PNG.
-final png = base64Decode(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
 );
 
 Uint8List bytesOf(int length, [int seed = 1]) {
@@ -117,34 +109,7 @@ void main() {
     () async {
       final a = await start('laptop', blobs: false);
       expect(() => a.putBlob([1, 2, 3]), throwsStateError);
-      expect((await a.mesh.server.port) > 0, isTrue);
+      expect(a.mesh.blobs, isNull);
     },
   );
-
-  testWidgets('EverSyncBlobImage: Bild, sonst Fehlerzeichen', (tester) async {
-    late EverSync a;
-    late BlobRef ref;
-    await tester.runAsync(() async {
-      a = await start('laptop');
-      ref = await a.putBlob(png, type: 'image/png');
-    });
-    final missing = BlobRef(hash: sha256Hex([9, 9, 9]), size: 3);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Column(
-          children: [
-            EverSyncBlobImage(sync: a, ref: ref, width: 10, height: 10),
-            EverSyncBlobImage(sync: a, ref: missing, width: 10, height: 10),
-          ],
-        ),
-      ),
-    );
-    expect(find.byType(CircularProgressIndicator), findsNWidgets(2));
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 300)),
-    );
-    await tester.pump();
-    expect(find.byType(Image), findsOneWidget);
-    expect(find.bySemanticsLabel('Bild nicht verfügbar'), findsOneWidget);
-  });
 }

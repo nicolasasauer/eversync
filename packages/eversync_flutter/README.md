@@ -69,6 +69,28 @@ await sync.close();
 zusammen: läuft gerade, letzte Runde, Weg (Relay oder direkt), gekoppelte
 Geräte, das genutzte Relay und übergangene Relays (vorerst gilt nur eines).
 
+## Bilder und Dateien (Blobs)
+
+```dart
+final ref = await sync.putBlob(fotoBytes, type: 'image/jpeg');
+await sync.replica.set('notes', id, {'foto': ref.toJson()});
+
+// Anzeigen: lokal sofort, sonst bei Bedarf vom Relay oder einem Gerät.
+EverSyncBlobImage(sync: sync, ref: BlobRef.tryParse(values['foto'])!);
+// oder roh:
+final bytes = await sync.blob(ref);
+```
+
+- Abgelegt in `<Verzeichnis>/blobs`, gleicher Inhalt nur einmal.
+- Nach jeder Runde lädt `EverSync` neue Blobs zum Relay hoch, lädt nach
+  `BlobPolicy` vorab und räumt höchstens einmal am Tag auf (Blobs ohne
+  Verweis nach `collectAfter`, Standard 7 Tage).
+- `EverSync.open(blobPolicy: BlobPolicy(prefetchMaxBytes: 2 << 20,
+  prefetch: (ref) => …, allowPrefetch: () => imWlan))`: Standard ist,
+  nichts vorab zu laden. Vorschaubilder sind ein eigenes Feld mit einem
+  kleinen Blob, das `prefetch` auswählt.
+- `blobs: false` schaltet Blobs ab.
+
 ## Widgets
 
 | Widget | Zweck |
@@ -76,6 +98,7 @@ Geräte, das genutzte Relay und übergangene Relays (vorerst gilt nur eines).
 | `EverSyncStatusTile` | Statuszeile: „Synchronisiert über Pi · Zuletzt vor 3 min“, „Offline“, „Nur auf diesem Gerät“, mit „Jetzt synchronisieren“ |
 | `EverSyncDevicesPage` | Status, gekoppelte Geräte und Relay, Entfernen mit Rückfrage, „Gerät hinzufügen“ (QR-Code und Code), „Mit Gerät oder Relay verbinden“ (scannen oder Code und Adresse eintippen), Hinweis auf ein übergangenes zweites Relay, „Powered by EverSync“ |
 | `PoweredByEverSync` | Text aus `poweredByEverSync`, mit `onOpenLink` als Link auf `everSyncUrl` |
+| `EverSyncBlobImage` | Bild aus einem Blob-Verweis, mit Platzhalter und Fehlerzeichen |
 | `QrCodeView` | QR-Code (schwarz auf weiß, auch im dunklen Design lesbar) |
 
 Texte sind deutsch. `describeSyncState` und `pairingErrorText` liefern die

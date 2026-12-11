@@ -12,9 +12,21 @@ import '../ever_sync.dart';
 /// Relay oder einem gekoppelten Gerät geladen. Während des Ladens
 /// [placeholder], wenn es nicht geht (offline, nie geladen) [error].
 class EverSyncBlobImage extends StatefulWidget {
-  const EverSyncBlobImage({
+  EverSyncBlobImage({
     super.key,
-    required this.sync,
+    required EverSync sync,
+    required this.ref,
+    this.fit,
+    this.width,
+    this.height,
+    this.placeholder,
+    this.error,
+  }) : load = sync.blob;
+
+  /// Mit eigener Ladefunktion (z. B. für Tests oder einen Zwischenspeicher).
+  const EverSyncBlobImage.loader({
+    super.key,
+    required this.load,
     required this.ref,
     this.fit,
     this.width,
@@ -23,7 +35,8 @@ class EverSyncBlobImage extends StatefulWidget {
     this.error,
   });
 
-  final EverSync sync;
+  /// Lädt den Inhalt eines Verweises (Standard: `EverSync.blob`).
+  final Future<Uint8List> Function(BlobRef ref) load;
 
   /// Verweis aus einem Feld (`BlobRef.tryParse(values['foto'])`).
   final BlobRef ref;
@@ -38,14 +51,12 @@ class EverSyncBlobImage extends StatefulWidget {
 }
 
 class _EverSyncBlobImageState extends State<EverSyncBlobImage> {
-  late Future<Uint8List> _bytes = widget.sync.blob(widget.ref);
+  late Future<Uint8List> _bytes = widget.load(widget.ref);
 
   @override
   void didUpdateWidget(EverSyncBlobImage old) {
     super.didUpdateWidget(old);
-    if (old.ref != widget.ref || !identical(old.sync, widget.sync)) {
-      _bytes = widget.sync.blob(widget.ref);
-    }
+    if (old.ref != widget.ref) _bytes = widget.load(widget.ref);
   }
 
   @override
