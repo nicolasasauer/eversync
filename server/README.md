@@ -137,6 +137,7 @@ eversync-server restore <Sicherungsverzeichnis> [--data DIR]
 | `--backup-dir` | `EVERSYNC_BACKUP_DIR` | `<data>/backups` |
 | `--backup-hours` | `EVERSYNC_BACKUP_HOURS` | `24` (`0` schaltet ab) |
 | `--backup-keep` | `EVERSYNC_BACKUP_KEEP` | `7` |
+| `--backup-blobs` | `EVERSYNC_BACKUP_BLOBS=1` | aus |
 | `--rate-per-minute` | `EVERSYNC_RATE_PER_MINUTE` | `600` Anfragen je Gerät (Spitzen bis zur Hälfte sofort) |
 | `--blob-dir` | `EVERSYNC_BLOB_DIR` | `<data>/blobs` |
 | `--blob-max-mb` | `EVERSYNC_BLOB_MAX_MB` | `1024` (`0` = bis 4 GiB) |
@@ -186,10 +187,17 @@ aktuellen Zustand der Apps nicht (keine App-Logik); ein ersetztes Foto
 bleibt deshalb, solange eine alte Änderung darauf verweist. Auf den Geräten
 räumt `DeviceMesh.collectBlobGarbage` ersetzte Fotos auf.
 
-**Die laufende Sicherung enthält die Blobs nicht** (sie können groß sein).
-Wer sie sichern will, sichert `<data>/blobs` zusätzlich, z. B. mit `rsync`
-auf einen anderen Datenträger. Fertige Blobs ändern sich nie, eine
-inkrementelle Kopie genügt.
+**Sicherung der Blobs:** standardmäßig aus (sie können groß sein). Mit
+`--backup-blobs` (`EVERSYNC_BACKUP_BLOBS=1`) nimmt die laufende Sicherung
+die fertigen Blobs mit (`blobs/` in der Sicherung, keine
+Teilübertragungen). Blobs sind unveränderlich und nach ihrem Inhalt
+benannt; was schon in der vorigen Sicherung liegt, wird hart verlinkt statt
+kopiert. Sieben Sicherungen belegen so kaum mehr Platz als eine, sofern das
+Ziel ein Dateisystem mit harten Links ist. Neu kopierte Blobs werden gegen
+ihren Hash geprüft; passt einer nicht, scheitert die Sicherung (im Log),
+eine halbe entsteht nie. `restore` spielt die Blobs zurück; vorhandene
+bleiben. Ohne den Schalter: `<data>/blobs` selbst sichern, z. B. mit
+`rsync`.
 
 ## Daten und Sicherung
 
@@ -304,6 +312,8 @@ dart test
   Tokens, Sync je Gerät gebremst ohne Verlust, Option
 - `test/blob_gc_test.dart`: Aufräumen nur ohne Verweis und nach der
   Wartefrist, Teilübertragungen, nachgehende Uhr
+- `test/backup_blobs_test.dart`: Sicherung mit und ohne Blobs, harte
+  Links zwischen Sicherungen, verfälschter Blob, `restore`, CLI
 - `test/backup_test.dart`: Sicherung vollständig und nur für den Besitzer
   lesbar, Aufräumen, Zeitplan, Fehler nur im Log (auch bei unlesbarem
   Ziel), vor- und nachgehende Uhr; Ende zu Ende mit echten

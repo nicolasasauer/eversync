@@ -62,6 +62,7 @@ final class ServerConfig {
     this.blobDir,
     this.blobMaxBytes = 1024 * 1024 * 1024,
     this.blobQuotaBytes = 10 * 1024 * 1024 * 1024,
+    this.backupBlobs = false,
   });
 
   /// Anfragen je Gerät und Minute (Spitzen bis zur Hälfte sofort). Die
@@ -106,10 +107,14 @@ final class ServerConfig {
   /// Platz für Blobs je Namensraum; `null`: unbegrenzt.
   final int? blobQuotaBytes;
 
+  /// Blobs in die laufende Sicherung aufnehmen (Standard: nein).
+  final bool backupBlobs;
+
   BackupConfig get backup => BackupConfig(
         dir: backupDir ?? '$dataDir/backups',
         interval: backupInterval,
         keep: backupKeep,
+        blobDir: backupBlobs ? (blobDir ?? '$dataDir/blobs') : null,
       );
 }
 
@@ -178,7 +183,8 @@ Future<RunningServer> _start(ServerConfig config, Directory dir, DataLock lock,
       out('Laufende Sicherung abgeschaltet.');
     } else {
       out('Sicherung alle ${config.backupInterval!.inHours} h nach '
-          '${config.backup.dir} (die neuesten ${config.backupKeep} bleiben).');
+          '${config.backup.dir} (die neuesten ${config.backupKeep} bleiben'
+          '${config.backupBlobs ? ', mit Blobs' : ', ohne Blobs'}).');
       backups.start();
     }
     ControlServer? control;
@@ -260,6 +266,9 @@ Future<int> runCli(List<String> arguments,
     ..addOption('backup-keep',
         help: 'Wie viele Sicherungen bleiben',
         defaultsTo: _env('EVERSYNC_BACKUP_KEEP', '7'))
+    ..addFlag('backup-blobs',
+        help: 'Blobs in die Sicherung aufnehmen (geteilt über harte Links)',
+        defaultsTo: _env('EVERSYNC_BACKUP_BLOBS', '0') == '1')
     ..addFlag('help', abbr: 'h', negatable: false, help: 'Diese Hilfe');
 
   final ArgResults args;
@@ -278,13 +287,17 @@ Future<int> runCli(List<String> arguments,
   final command = args.rest.isEmpty ? 'serve' : args.rest.first;
   switch (command) {
     case 'backup':
-      return _backupNow(dataDir, backupDir, out);
+      return _backupNow(dataDir, backupDir, out,
+          blobDir: args.flag('backup-blobs')
+              ? (args.option('blob-dir') ?? '$dataDir/blobs')
+              : null);
     case 'restore':
       if (args.rest.length != 2) {
         out('Aufruf: eversync-server restore <Sicherungsverzeichnis>');
         return 64;
       }
-      return _restore(args.rest[1], dataDir, out);
+      return _restore(args.rest[1], dataDir, out,
+          blobDir: args.option('blob-dir') ?? '$dataDir/blobs');
     case 'invite':
       return _invite(dataDir, log ?? stdout.writeln);
     case 'reset-admin-password':
@@ -350,6 +363,7 @@ Future<int> runCli(List<String> arguments,
       blobDir: args.option('blob-dir'),
       blobMaxBytes: blobMaxMb == 0 ? null : blobMaxMb * 1024 * 1024,
       blobQuotaBytes: blobQuotaMb == 0 ? null : blobQuotaMb * 1024 * 1024,
+      backupBlobs: args.flag('backup-blobs'),
     ),
     log: out,
   );
@@ -362,7 +376,8 @@ Future<int> runCli(List<String> arguments,
 /// `eversync-server backup`: eine Sicherung sofort, auch neben einem
 /// laufenden Server (eigene Verbindung, WAL).
 Future<int> _backupNow(
-    String dataDir, String backupDir, void Function(String) out) async {
+    String dataDir, String backupDir, void Function(String) out,
+    {String? blobDir}) async {
   useSystemSqlite();
   if (!File('$dataDir/$relayDbFile').existsSync()) {
     out('Keine Relay-Datenbank in $dataDir.');
@@ -370,8 +385,8 @@ Future<int> _backupNow(
   }
   final store = SqliteRelayStore.open('$dataDir/$relayDbFile');
   try {
-    final path =
-        await writeBackup(store: store, dataDir: dataDir, backupDir: backupDir);
+    final path = await writeBackup(
+        store: store, dataDir: dataDir, backupDir: backupDir, blobDir: blobDir);
     out('Sicherung geschrieben: $path');
     return 0;
   } catch (e) {
@@ -413,7 +428,8 @@ Future<int> _invite(String dataDir, void Function(String) out) async {
 }
 
 /// `eversync-server restore <dir>`: nur bei gestopptem Server.
-int _restore(String from, String dataDir, void Function(String) out) {
+int _restore(String from, String dataDir, void Function(String) out,
+    {String? blobDir}) {
   useSystemSqlite();
   final DataLock lock;
   try {
@@ -423,7 +439,8 @@ int _restore(String from, String dataDir, void Function(String) out) {
     return 1;
   }
   try {
-    final serverId = restoreBackup(from: from, dataDir: dataDir);
+    final serverId =
+        restoreBackup(from: from, dataDir: dataDir, blobDir: blobDir);
     out('Sicherung $from zurückgespielt (neue Server-Kennung $serverId).');
     out('Die Geräte laden beim nächsten Sync alles hoch, was dem Relay seit '
         'der Sicherung fehlt. Alte Dateien liegen mit der Endung '
