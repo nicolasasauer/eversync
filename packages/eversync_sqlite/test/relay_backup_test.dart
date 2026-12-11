@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:eversync/eversync.dart';
 import 'package:eversync_sqlite/eversync_sqlite.dart';
 import 'package:sqlite3/sqlite3.dart';
+import 'package:eversync_sqlite/src/compat.dart';
 import 'package:test/test.dart';
 
 import 'support/helpers.dart';
@@ -123,7 +124,7 @@ void main() {
 
       final foreign = sqlite3.open(path('fremd.db'))
         ..execute('CREATE TABLE t (x)');
-      foreign.dispose();
+      closeDatabase(foreign);
       File(path('kaputt.db')).writeAsStringSync('kein SQLite');
       for (final bad in ['fremd.db', 'kaputt.db', 'fehlt.db']) {
         expect(

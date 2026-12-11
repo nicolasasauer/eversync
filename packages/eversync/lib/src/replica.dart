@@ -80,6 +80,29 @@ final class ReplicaUpdate {
       'ReplicaUpdate(${remote ? 'empfangen' : 'lokal'}${rebuilt ? ', neu aufgebaut' : ''}, $entities)';
 }
 
+/// Ein vorhandener Datensatz für [Replica.importRecords].
+final class ImportedRecord {
+  const ImportedRecord({
+    required this.entity,
+    this.fields = const {},
+    required this.updatedAt,
+    this.deleted = false,
+  });
+
+  /// ID des Datensatzes (am besten die bisherige, z. B. eine UUID).
+  final String entity;
+
+  /// Alle Felder (Namen wie im Schema). Bei [deleted] ohne Bedeutung.
+  final Map<String, Object?> fields;
+
+  /// Letzte Änderung in der alten App, Millisekunden seit der Epoche.
+  final int updatedAt;
+
+  /// In der alten App gelöscht (Grabstein): wird als Löschung importiert,
+  /// damit ein anderes Gerät den Datensatz nicht zurückbringt.
+  final bool deleted;
+}
+
 /// Entscheidung über eine Änderung in Quarantäne.
 enum QuarantineDecision { confirmed, discarded }
 
@@ -256,6 +279,82 @@ final class Replica {
       }
     }
     return _writeOne(collection, entity, Ops.set, fields);
+  }
+
+  /// Übernimmt vorhandene Daten einer App einmalig als Änderungen, z. B.
+  /// beim Umstieg von einer eigenen Datenbank auf eversync.
+  ///
+  /// - Jeder Datensatz wird **eine** Änderung (`set` mit allen Feldern bzw.
+  ///   `delete` für gelöschte) mit der HLC aus [ImportedRecord.updatedAt].
+  ///   So gewinnt bei Konflikten, was in der alten App zuletzt geändert
+  ///   wurde, auch über Geräte hinweg, die dieselben Daten importieren.
+  /// - Liegt `updatedAt` in der Zukunft (falsche Uhr), gilt die aktuelle
+  ///   Zeit. Sonst landete die Änderung am Relay in Quarantäne.
+  /// - Alles in einer Transaktion zusammen mit der Marke [importId]: Ein
+  ///   Abbruch hinterlässt nichts Halbes, ein zweiter Aufruf mit derselben
+  ///   [importId] tut nichts und gibt 0 zurück.
+  /// - Spätere eigene Änderungen liegen immer nach den importierten.
+  ///
+  /// Wirft [ArgumentError] vor jedem Schreiben, wenn ein Feld nicht im
+  /// Schema steht, ein Datensatz doppelt vorkommt, ein nicht gelöschter
+  /// keine Felder hat oder `updatedAt` negativ ist. Gibt die Zahl der
+  /// importierten Datensätze zurück.
+  Future<int> importRecords(
+    String collection,
+    Iterable<ImportedRecord> records, {
+    required String importId,
+  }) async {
+    final def = _requireCollection(collection, CollectionKind.records);
+    if (importId.isEmpty) throw ArgumentError.value(importId, 'importId');
+    final list = records.toList();
+    final seen = <String>{};
+    for (final r in list) {
+      if (r.entity.isEmpty) throw ArgumentError.value(r.entity, 'entity');
+      if (!seen.add(r.entity)) {
+        throw ArgumentError.value(r.entity, 'records', 'doppelt');
+      }
+      if (r.updatedAt < 0) {
+        throw ArgumentError.value(r.updatedAt, 'updatedAt');
+      }
+      if (!r.deleted && r.fields.isEmpty) {
+        throw ArgumentError.value(r.entity, 'records', 'keine Felder');
+      }
+      for (final name in r.fields.keys) {
+        if (!def.fields.containsKey(name)) {
+          throw ArgumentError.value(
+              name, 'fields', 'nicht im Schema von "$collection"');
+        }
+      }
+    }
+    final marker = 'import:$importId';
+    return _mutate((tx) async {
+      if (await tx.meta(marker) != null) return 0;
+      final now = _clock.nowMillis();
+      for (final r in list) {
+        final hlc = Hlc(r.updatedAt < now ? r.updatedAt : now, 0, deviceId);
+        final change = Change(
+          id: _ids.next(),
+          app: schema.app,
+          collection: collection,
+          entity: r.entity,
+          op: r.deleted ? Ops.delete : Ops.set,
+          fields: r.deleted ? const {} : r.fields,
+          hlc: hlc,
+          device: deviceId,
+          schema: schema.version,
+        );
+        if (await tx.change(change.id) != null) {
+          throw StateError('ID-Kollision: ${change.id}');
+        }
+        await tx.insertChange(change);
+        await tx.addToOutbox(change.id);
+        await _materialize(tx, change);
+        _clock.observe(hlc);
+      }
+      await tx.saveClock(_clock.last);
+      await tx.setMeta(marker, '${list.length}');
+      return list.length;
+    });
   }
 
   /// Setzt Felder eines Datensatzes in einer internen Sammlung (z. B.

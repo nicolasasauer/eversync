@@ -26,6 +26,8 @@ Netzwerk; der HTTP-Transport liegt getrennt in `package:eversync/http.dart`.
 
 **In der App**
 - `Replica.updates`: Änderungs-Stream. Eine `ReplicaUpdate` pro festgeschriebener Transaktion, die den sichtbaren Zustand verändert hat (`affects('sessions')`, `entitiesIn(...)`, `remote`, `rebuilt`). Die Oberfläche hört darauf und lädt neu.
+- `Replica.importRecords`: einmalige Übernahme vorhandener Daten (z. B. aus der Drift-Datenbank der App). Ein Datensatz wird eine Änderung mit der HLC aus seinem `updatedAt` (Zukunft auf jetzt begrenzt), gelöschte werden Grabsteine. Alles in einer Transaktion mit einer Marke (`importId`), ein zweiter Aufruf tut nichts.
+- `ReplicaProjection` mit `ProjectionTarget`: hält eine fremde Datenbank auf dem Stand der Replica (die App liest weiter aus ihren Tabellen, siehe `eversync_drift`). Absturzsicher über einen Cursor auf der Protokollposition, der erst nach dem Schreiben ins Ziel gespeichert wird; geschrieben wird immer der aktuelle Zustand. Neue Schemaversion oder `rebuild()` ersetzt alles.
 - `SyncScheduler`: entscheidet, wann synchronisiert wird. Beim Start, 2 s nach eigenen Änderungen (entprellt), alle 5 min im Vordergrund, nach Fehlern mit wachsender Pause; nie zwei Runden gleichzeitig. `pause()`/`resume()` für den Lebenszyklus, `syncNow()` für „Jetzt synchronisieren“, `runOnce()` für den Hintergrund-Sync. Alle Zeiten über `SyncSchedule` anpassbar.
 
 ```dart
@@ -63,6 +65,8 @@ EVERSYNC_PROPERTY_SEED=123 dart test test/sync_property_test.dart
 - `test/sync_test.dart`: Push/Pull mit Cursor, Uhrversatz, Quarantäne, Fehlerinjektion (verlorene Anfragen und Antworten, volle Platte, Server-Neustart, Datenverlust am Server)
 - `test/sync_property_test.dart`: zufällige Sync-Runden mit Relay und Mesh, mit Fehlern, verstellten Uhren und Quarantäne-Entscheidungen gegen ein Referenzmodell
 - `test/blob_test.dart`: Verweis und Manifest, Vertragstests für beide Blob-Speicher (Abbruch und Fortsetzung, falscher Block, lügendes Manifest, volle Platte, gleichzeitige Übertragung desselben Blobs, Pfad-Tricks)
+- `test/import_test.dart`: Import vorhandener Daten (idempotent, Zukunft begrenzt, Fehler vor jedem Schreiben, zwei Geräte mit denselben alten Daten)
+- `test/projection_test.dart`: Abbildung in eine fremde Datenbank, Fehler des Ziels, Absturz zwischen Ziel und Cursor, Schemawechsel und `rebuild`, eigenschaftsbasiert mit Fehlern und Neustarts
 - `test/peer_test.dart`: Geräte als Gegenstelle, Weiterreichen, gemischt mit dem Relay, Fehlerinjektion im Mesh
 - `test/http_test.dart`: dasselbe Protokoll über echtes HTTP (Loopback)
 - `test/relay_test.dart`: Relay-Stapel ganz oder gar nicht, Duplikate im Stapel, `onAccepted`, Pull über fremde Namensräume
