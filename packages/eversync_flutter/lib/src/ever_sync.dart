@@ -2,12 +2,15 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:eversync/blobs_io.dart';
 import 'package:eversync/eversync.dart';
 import 'package:eversync_device/eversync_device.dart';
 import 'package:eversync_sqlite/eversync_sqlite.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
+
+import 'blob_policy.dart';
 
 /// Zustand für die Oberfläche, zusammengefasst aus Planer und Mesh.
 @immutable
@@ -118,6 +121,8 @@ final class EverSync with WidgetsBindingObserver {
     Future<List<String>> Function(int port)? addresses,
     Object? bindAddress,
     Stream<Object?>? networkChanges,
+    bool blobs = true,
+    BlobPolicy blobPolicy = const BlobPolicy(),
   }) async {
     final dir =
         directory ??
@@ -144,11 +149,12 @@ final class EverSync with WidgetsBindingObserver {
         fallbackToAnyPort: port == null,
         addresses: addresses,
         bindAddress: bindAddress,
+        blobs: blobs ? FileBlobStore.open('$dir/blobs') : null,
       );
       await replica.setMeta(_portKey, '${mesh.server.port}');
       final scheduler = SyncScheduler(
         replica: replica,
-        outcomeJobs: [mesh.outcomeJob],
+        outcomeJobs: [mesh.outcomeJob, if (blobs) _blobJob(mesh, blobPolicy)],
         triggers: [mesh.pokes, ?networkChanges],
         schedule: schedule,
       );
@@ -176,6 +182,7 @@ final class EverSync with WidgetsBindingObserver {
     required bool fallbackToAnyPort,
     Future<List<String>> Function(int port)? addresses,
     Object? bindAddress,
+    BlobStore? blobs,
   }) async {
     Future<DeviceMesh> start(int p) => DeviceMesh.start(
       replica: replica,
@@ -184,6 +191,7 @@ final class EverSync with WidgetsBindingObserver {
       port: p,
       addresses: addresses,
       bindAddress: bindAddress,
+      blobs: blobs,
     );
     try {
       return await start(port);
@@ -196,6 +204,52 @@ final class EverSync with WidgetsBindingObserver {
   }
 
   static const _portKey = 'eversync_flutter:port';
+
+  /// Auftrag nach jeder Runde: Blobs zum Relay hochladen, nach [policy]
+  /// vorab laden, höchstens einmal am Tag aufräumen. Ein Fehler (z. B.
+  /// Relay weg) gilt als Teil-Erfolg: Der Planer versucht es bald wieder,
+  /// der Sync der Änderungen ist davon unberührt.
+  static SyncOutcomeJob _blobJob(DeviceMesh mesh, BlobPolicy policy) {
+    DateTime? lastCollect;
+    return () async {
+      var outcome = SyncOutcome.done;
+      try {
+        await mesh.uploadBlobsToRelay();
+      } on Object {
+        outcome = SyncOutcome.partial;
+      }
+      if (policy.prefetchMaxBytes > 0) {
+        await mesh.prefetchBlobs(
+          maxBlobBytes: policy.prefetchMaxBytes,
+          include: policy.prefetch,
+          allowed: policy.allowPrefetch,
+        );
+      }
+      final grace = policy.collectAfter;
+      final now = DateTime.now();
+      if (grace != null &&
+          (lastCollect == null ||
+              now.difference(lastCollect!) >= const Duration(days: 1))) {
+        lastCollect = now;
+        await mesh.collectBlobGarbage(grace: grace);
+      }
+      return outcome;
+    };
+  }
+
+  /// Legt einen Blob (Bild, Datei) ab und gibt den Verweis zurück, den die
+  /// App in ein Feld schreibt (`ref.toJson()`). Gleicher Inhalt liegt nur
+  /// einmal da. Hochgeladen wird nach der nächsten Runde.
+  Future<BlobRef> putBlob(List<int> bytes, {String? type}) {
+    final store = mesh.blobs;
+    if (store == null) throw StateError('EverSync ohne Blobs geöffnet');
+    return store.put(bytes, type: type);
+  }
+
+  /// Der Inhalt von [ref]: lokal, sonst bei Bedarf vom Relay oder einem
+  /// gekoppelten Gerät (geprüft). Wirft `BlobUnavailable`, wenn niemand ihn
+  /// liefern kann (z. B. offline und nie geladen).
+  Future<Uint8List> blob(BlobRef ref) => mesh.fetchBlob(ref);
 
   /// Die Daten der App: lesen, schreiben, `updates` beobachten.
   final Replica replica;

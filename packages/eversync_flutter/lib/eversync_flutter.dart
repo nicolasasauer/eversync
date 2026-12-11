@@ -8,6 +8,8 @@ export 'package:eversync_device/eversync_device.dart';
 
 export 'src/ever_sync.dart'
     show EverSync, EverSyncState, deviceIdFor, loadOrCreateDeviceIdentity;
+export 'src/blob_policy.dart' show BlobPolicy;
+export 'src/widgets/blob_image.dart' show EverSyncBlobImage;
 export 'src/widgets/devices_page.dart'
     show
         EverSyncDevicesPage,

@@ -1,0 +1,87 @@
+import 'dart:typed_data';
+
+import 'package:eversync/eversync.dart';
+// Ab Flutter 3.47 heißt das Paket `material_ui`; das gibt es unter der
+// Mindestversion 3.38 nicht. Umstellen, wenn die Mindestversion steigt.
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
+
+import '../ever_sync.dart';
+
+/// Ein Bild aus einem Blob-Verweis: lokal sofort, sonst bei Bedarf vom
+/// Relay oder einem gekoppelten Gerät geladen. Während des Ladens
+/// [placeholder], wenn es nicht geht (offline, nie geladen) [error].
+class EverSyncBlobImage extends StatefulWidget {
+  const EverSyncBlobImage({
+    super.key,
+    required this.sync,
+    required this.ref,
+    this.fit,
+    this.width,
+    this.height,
+    this.placeholder,
+    this.error,
+  });
+
+  final EverSync sync;
+
+  /// Verweis aus einem Feld (`BlobRef.tryParse(values['foto'])`).
+  final BlobRef ref;
+  final BoxFit? fit;
+  final double? width;
+  final double? height;
+  final Widget? placeholder;
+  final Widget? error;
+
+  @override
+  State<EverSyncBlobImage> createState() => _EverSyncBlobImageState();
+}
+
+class _EverSyncBlobImageState extends State<EverSyncBlobImage> {
+  late Future<Uint8List> _bytes = widget.sync.blob(widget.ref);
+
+  @override
+  void didUpdateWidget(EverSyncBlobImage old) {
+    super.didUpdateWidget(old);
+    if (old.ref != widget.ref || !identical(old.sync, widget.sync)) {
+      _bytes = widget.sync.blob(widget.ref);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Uint8List>(
+    future: _bytes,
+    builder: (context, snapshot) {
+      if (snapshot.hasData) {
+        return Image.memory(
+          snapshot.data!,
+          fit: widget.fit,
+          width: widget.width,
+          height: widget.height,
+          errorBuilder: (_, _, _) => _error(),
+        );
+      }
+      if (snapshot.hasError) return _error();
+      return SizedBox(
+        width: widget.width,
+        height: widget.height,
+        child:
+            widget.placeholder ??
+            const Center(child: CircularProgressIndicator()),
+      );
+    },
+  );
+
+  Widget _error() => SizedBox(
+    width: widget.width,
+    height: widget.height,
+    child:
+        widget.error ??
+        const Center(
+          child: Icon(
+            Icons.image_not_supported_outlined,
+            semanticLabel: 'Bild nicht verfügbar',
+          ),
+        ),
+  );
+}
