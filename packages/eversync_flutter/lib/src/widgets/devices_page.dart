@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:eversync/eversync.dart';
 import 'package:eversync_device/eversync_device.dart';
 // Ab Flutter 3.47 heißt das Paket `material_ui`; das gibt es unter der
-// Mindestversion 3.24 nicht. Umstellen, wenn die Mindestversion steigt.
+// Mindestversion 3.38 nicht. Umstellen, wenn die Mindestversion steigt.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
@@ -34,46 +34,50 @@ class EverSyncDevicesPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Geräte und Sync')),
-        body: ValueListenableBuilder(
-          valueListenable: sync.state,
-          builder: (context, state, _) => ListView(
-            children: [
-              EverSyncStatusTile(sync: sync),
-              for (final relay in state.ignoredRelays)
-                _IgnoredRelayCard(sync: sync, relay: relay),
-              const Divider(),
-              if (state.devices.isEmpty)
-                const ListTile(
-                  title: Text('Noch nichts verbunden'),
-                  subtitle: Text('Füge ein weiteres Gerät hinzu oder verbinde '
-                      'dich mit einem Gerät oder Relay.'),
-                ),
-              for (final d in state.devices)
-                _DeviceTile(
-                    sync: sync, device: d, status: state.peers[d.fingerprint]),
-              const Divider(),
-              ListTile(
-                leading: const Icon(Icons.qr_code),
-                title: const Text('Gerät hinzufügen'),
-                subtitle: const Text('QR-Code oder Code für ein neues Gerät'),
-                onTap: () => showInvitation(context, sync),
+    appBar: AppBar(title: const Text('Geräte und Sync')),
+    body: ValueListenableBuilder(
+      valueListenable: sync.state,
+      builder: (context, state, _) => ListView(
+        children: [
+          EverSyncStatusTile(sync: sync),
+          for (final relay in state.ignoredRelays)
+            _IgnoredRelayCard(sync: sync, relay: relay),
+          const Divider(),
+          if (state.devices.isEmpty)
+            const ListTile(
+              title: Text('Noch nichts verbunden'),
+              subtitle: Text(
+                'Füge ein weiteres Gerät hinzu oder verbinde '
+                'dich mit einem Gerät oder Relay.',
               ),
-              ListTile(
-                leading: const Icon(Icons.link),
-                title: const Text('Mit Gerät oder Relay verbinden'),
-                subtitle: const Text('QR-Code scannen oder Code eingeben'),
-                onTap: () =>
-                    connectDevice(context, sync, scanQrCode: scanQrCode),
-              ),
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Center(child: PoweredByEverSync(onOpenLink: onOpenLink)),
-              ),
-            ],
+            ),
+          for (final d in state.devices)
+            _DeviceTile(
+              sync: sync,
+              device: d,
+              status: state.peers[d.fingerprint],
+            ),
+          const Divider(),
+          ListTile(
+            leading: const Icon(Icons.qr_code),
+            title: const Text('Gerät hinzufügen'),
+            subtitle: const Text('QR-Code oder Code für ein neues Gerät'),
+            onTap: () => showInvitation(context, sync),
           ),
-        ),
-      );
+          ListTile(
+            leading: const Icon(Icons.link),
+            title: const Text('Mit Gerät oder Relay verbinden'),
+            subtitle: const Text('QR-Code scannen oder Code eingeben'),
+            onTap: () => connectDevice(context, sync, scanQrCode: scanQrCode),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Center(child: PoweredByEverSync(onOpenLink: onOpenLink)),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class _DeviceTile extends StatelessWidget {
@@ -89,10 +93,7 @@ class _DeviceTile extends StatelessWidget {
     return ListTile(
       leading: Icon(device.isRelay ? Icons.dns : Icons.devices),
       title: Text(device.name),
-      subtitle: Text([
-        device.isRelay ? 'Relay' : 'Gerät',
-        if (error != null) error,
-      ].join(' · ')),
+      subtitle: Text([device.isRelay ? 'Relay' : 'Gerät', ?error].join(' · ')),
       trailing: IconButton(
         tooltip: 'Entfernen',
         icon: const Icon(Icons.delete_outline),
@@ -110,39 +111,48 @@ class _IgnoredRelayCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Card(
-        margin: const EdgeInsets.all(12),
-        child: ListTile(
-          leading: const Icon(Icons.warning_amber),
-          title: Text('Weiteres Relay „${relay.name}“ wird nicht genutzt'),
-          subtitle: const Text('Es gilt nur ein Relay. Entferne das, das du '
-              'nicht mehr brauchst.'),
-          trailing: TextButton(
-            onPressed: () => confirmRemove(context, sync, relay),
-            child: const Text('Entfernen'),
-          ),
-        ),
-      );
+    margin: const EdgeInsets.all(12),
+    child: ListTile(
+      leading: const Icon(Icons.warning_amber),
+      title: Text('Weiteres Relay „${relay.name}“ wird nicht genutzt'),
+      subtitle: const Text(
+        'Es gilt nur ein Relay. Entferne das, das du '
+        'nicht mehr brauchst.',
+      ),
+      trailing: TextButton(
+        onPressed: () => confirmRemove(context, sync, relay),
+        child: const Text('Entfernen'),
+      ),
+    ),
+  );
 }
 
 /// Fragt nach und entfernt [device] aus dem Verbund.
 Future<void> confirmRemove(
-    BuildContext context, EverSync sync, DeviceRecord device) async {
+  BuildContext context,
+  EverSync sync,
+  DeviceRecord device,
+) async {
   final ok = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
       title: Text('„${device.name}“ entfernen?'),
-      content: Text(device.isRelay
-          ? 'Die Geräte synchronisieren danach nicht mehr über dieses Relay. '
-              'Auf dem Relay selbst bleiben die Daten, bis du sie dort löschst.'
-          : 'Das Gerät verliert den Zugang und bekommt keine Änderungen mehr. '
-              'Seine Daten bleiben auf ihm erhalten.'),
+      content: Text(
+        device.isRelay
+            ? 'Die Geräte synchronisieren danach nicht mehr über dieses Relay. '
+                  'Auf dem Relay selbst bleiben die Daten, bis du sie dort löschst.'
+            : 'Das Gerät verliert den Zugang und bekommt keine Änderungen mehr. '
+                  'Seine Daten bleiben auf ihm erhalten.',
+      ),
       actions: [
         TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Abbrechen')),
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Abbrechen'),
+        ),
         FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Entfernen')),
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('Entfernen'),
+        ),
       ],
     ),
   );
@@ -175,7 +185,9 @@ class _InvitationDialogState extends State<_InvitationDialog> {
   void initState() {
     super.initState();
     _tick = Timer.periodic(
-        const Duration(seconds: 1), (_) => mounted ? setState(() {}) : null);
+      const Duration(seconds: 1),
+      (_) => mounted ? setState(() {}) : null,
+    );
   }
 
   @override
@@ -188,7 +200,8 @@ class _InvitationDialogState extends State<_InvitationDialog> {
   Widget build(BuildContext context) {
     final inv = widget.invitation;
     final left = Duration(
-        milliseconds: inv.expiresAt - DateTime.now().millisecondsSinceEpoch);
+      milliseconds: inv.expiresAt - DateTime.now().millisecondsSinceEpoch,
+    );
     final expired = left.isNegative;
     return AlertDialog(
       title: const Text('Gerät hinzufügen'),
@@ -196,28 +209,35 @@ class _InvitationDialogState extends State<_InvitationDialog> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('Auf dem neuen Gerät „Mit Gerät oder Relay verbinden“ '
-                'wählen und den QR-Code scannen.'),
+            const Text(
+              'Auf dem neuen Gerät „Mit Gerät oder Relay verbinden“ '
+              'wählen und den QR-Code scannen.',
+            ),
             const SizedBox(height: 16),
             if (!expired) QrCodeView(data: inv.uri.toString()),
             const SizedBox(height: 16),
             const Text('Ohne Kamera: Code und eine Adresse eintippen'),
-            SelectableText(inv.code,
-                style: Theme.of(context).textTheme.headlineSmall),
+            SelectableText(
+              inv.code,
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
             for (final a in inv.addresses) SelectableText(a),
             const SizedBox(height: 8),
-            Text(expired
-                ? 'Abgelaufen. Bitte neu öffnen.'
-                : 'Gültig noch ${left.inMinutes}:'
-                    '${(left.inSeconds % 60).toString().padLeft(2, '0')} '
-                    'für ein Gerät'),
+            Text(
+              expired
+                  ? 'Abgelaufen. Bitte neu öffnen.'
+                  : 'Gültig noch ${left.inMinutes}:'
+                        '${(left.inSeconds % 60).toString().padLeft(2, '0')} '
+                        'für ein Gerät',
+            ),
           ],
         ),
       ),
       actions: [
         TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Fertig')),
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Fertig'),
+        ),
       ],
     );
   }
@@ -226,12 +246,14 @@ class _InvitationDialogState extends State<_InvitationDialog> {
 /// Verbindet mit einem Gerät oder Relay: QR-Code scannen ([scanQrCode])
 /// oder Code und Adresse eintippen. Gibt den neuen Eintrag zurück oder
 /// `null` bei Abbruch.
-Future<DeviceRecord?> connectDevice(BuildContext context, EverSync sync,
-        {ScanQrCode? scanQrCode}) =>
-    showDialog<DeviceRecord>(
-      context: context,
-      builder: (context) => _ConnectDialog(sync: sync, scanQrCode: scanQrCode),
-    );
+Future<DeviceRecord?> connectDevice(
+  BuildContext context,
+  EverSync sync, {
+  ScanQrCode? scanQrCode,
+}) => showDialog<DeviceRecord>(
+  context: context,
+  builder: (context) => _ConnectDialog(sync: sync, scanQrCode: scanQrCode),
+);
 
 class _ConnectDialog extends StatefulWidget {
   const _ConnectDialog({required this.sync, this.scanQrCode});
@@ -273,8 +295,10 @@ class _ConnectDialogState extends State<_ConnectDialog> {
     final address = _address.text.trim();
     final PairingTarget target;
     try {
-      target = PairingTarget.fromCode(_code.text,
-          addresses: [if (address.isNotEmpty) address]);
+      target = PairingTarget.fromCode(
+        _code.text,
+        addresses: [if (address.isNotEmpty) address],
+      );
     } on FormatException catch (e) {
       setState(() => _error = e.message);
       return;
@@ -306,65 +330,73 @@ class _ConnectDialogState extends State<_ConnectDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-        title: const Text('Mit Gerät oder Relay verbinden'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (widget.scanQrCode != null) ...[
-                FilledButton.icon(
-                  onPressed: _busy ? null : _scan,
-                  icon: const Icon(Icons.qr_code_scanner),
-                  label: const Text('QR-Code scannen'),
-                ),
-                const SizedBox(height: 16),
-                const Text('oder Code eingeben:'),
-              ],
-              TextField(
-                controller: _code,
-                enabled: !_busy,
-                decoration: const InputDecoration(
-                    labelText: 'Code', hintText: 'XXXX-XXXX-XXXX-XXXX'),
-              ),
-              TextField(
-                controller: _address,
-                enabled: !_busy,
-                decoration: const InputDecoration(
-                    labelText: 'Adresse', hintText: '192.168.1.20:8443'),
-              ),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: Text(_error!,
-                      style: TextStyle(
-                          color: Theme.of(context).colorScheme.error)),
-                ),
-              if (_busy)
-                const Padding(
-                  padding: EdgeInsets.only(top: 12),
-                  child: LinearProgressIndicator(),
-                ),
-            ],
+    title: const Text('Mit Gerät oder Relay verbinden'),
+    content: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (widget.scanQrCode != null) ...[
+            FilledButton.icon(
+              onPressed: _busy ? null : _scan,
+              icon: const Icon(Icons.qr_code_scanner),
+              label: const Text('QR-Code scannen'),
+            ),
+            const SizedBox(height: 16),
+            const Text('oder Code eingeben:'),
+          ],
+          TextField(
+            controller: _code,
+            enabled: !_busy,
+            decoration: const InputDecoration(
+              labelText: 'Code',
+              hintText: 'XXXX-XXXX-XXXX-XXXX',
+            ),
           ),
-        ),
-        actions: [
-          TextButton(
-              onPressed: _busy ? null : () => Navigator.pop(context),
-              child: const Text('Abbrechen')),
-          FilledButton(
-              onPressed: _busy ? null : _enter, child: const Text('Verbinden')),
+          TextField(
+            controller: _address,
+            enabled: !_busy,
+            decoration: const InputDecoration(
+              labelText: 'Adresse',
+              hintText: '192.168.1.20:8443',
+            ),
+          ),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+          if (_busy)
+            const Padding(
+              padding: EdgeInsets.only(top: 12),
+              child: LinearProgressIndicator(),
+            ),
         ],
-      );
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: _busy ? null : () => Navigator.pop(context),
+        child: const Text('Abbrechen'),
+      ),
+      FilledButton(
+        onPressed: _busy ? null : _enter,
+        child: const Text('Verbinden'),
+      ),
+    ],
+  );
 }
 
 /// Verständlicher Text zu einem Fehler beim Koppeln.
 String pairingErrorText(Object error) => switch (error) {
-      RelayAlreadyPaired(:final existing) =>
-        'Es ist schon ein Relay verbunden („$existing“). Entferne es zuerst.',
-      PeerUnreachable() =>
-        'Gerät nicht erreichbar. Gleiches Netz oder Tailscale an?',
-      ProtocolException(:final message) => 'Abgelehnt: $message',
-      ArgumentError(:final message) => '$message',
-      _ => 'Verbinden fehlgeschlagen: $error',
-    };
+  RelayAlreadyPaired(:final existing) =>
+    'Es ist schon ein Relay verbunden („$existing“). Entferne es zuerst.',
+  PeerUnreachable() =>
+    'Gerät nicht erreichbar. Gleiches Netz oder Tailscale an?',
+  ProtocolException(:final message) => 'Abgelehnt: $message',
+  ArgumentError(:final message) => '$message',
+  _ => 'Verbinden fehlgeschlagen: $error',
+};

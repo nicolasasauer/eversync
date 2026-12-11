@@ -393,7 +393,7 @@ Umgesetzt in `eversync` (04.10.2026):
 **Vor Meilenstein 1 entschieden (28.09.2026):**
 - Lizenz: MIT
 - Server-Binary `eversync-server`, Docker-Image `ghcr.io/nicolasasauer/eversync-server`
-- Mindestversion: Dart 3.5 (`sdk: ^3.5.0`, entspricht Flutter 3.24). Die CI prüft gegen 3.5.0 und die aktuelle stabile Version.
+- Mindestversion: Dart 3.5 (`sdk: ^3.5.0`) für die reinen Dart-Pakete und den Server. `eversync_flutter` (und `eversync_flutter_scanner`) verlangen seit 11.12.2026 Flutter 3.38 (Dart 3.10), weil sie `sqlite3` 3.x nutzen (SQLite über Build-Hooks, ohne `sqlite3_flutter_libs`). Die CI prüft jeweils die Mindestversion und die aktuelle stabile Version.
 - Grabstein-Semantik: späteres `set` belebt wieder, nur mit neuen Feldern (siehe Abschnitt 5)
 
 **Stand:**

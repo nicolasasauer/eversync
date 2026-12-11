@@ -104,26 +104,19 @@ Future<String?> scanWithCamera(BuildContext context) =>
 
 ## Plattformen
 
-- **Android, iOS:** SQLite kommt über `sqlite3_flutter_libs` mit. Android
-  braucht die Berechtigung `INTERNET` (in Release-Builds nicht automatisch
+**Mindestversion: Flutter 3.38 (Dart 3.10).** Grund: `sqlite3` 3.x, das
+SQLite über Build-Hooks auf allen Plattformen selbst mitbringt
+(entschieden 11.12.2026). Die reinen Dart-Pakete (`eversync`,
+`eversync_device`, `eversync_sqlite`) laufen weiter ab Dart 3.5.
+
+- **Alle Plattformen:** SQLite kommt mit `sqlite3` 3.x; weder
+  `sqlite3_flutter_libs` noch ein System-SQLite ist nötig. Apps, die selbst
+  `sqlite3` 3.x nutzen (z. B. über `sqflite_common_ffi` oder aktuelles Drift),
+  teilen sich dieselbe Version.
+- **Android:** Berechtigung `INTERNET` (in Release-Builds nicht automatisch
   gesetzt).
 - **macOS:** In den Entitlements `com.apple.security.network.server` und
   `com.apple.security.network.client`.
-- **Windows, Linux:** SQLite über `sqlite3_flutter_libs`; unter Linux
-  notfalls das des Systems (`libsqlite3-0` genügt, `useSystemSqliteOnLinux`).
-
-### Achtung: Datensicherung des Systems
-
-Android (Auto Backup) und iOS (iCloud-Backup) sichern das Verzeichnis von
-`EverSync.open` standardmäßig mit. Wird so eine Sicherung auf ein **zweites**
-Gerät zurückgespielt, während das alte weiterläuft, gibt es zwei Geräte mit
-demselben Schlüssel, derselben Gerätekennung und derselben Speicher-Kennung.
-Für die anderen Geräte sind sie eins; deren Cursor passen dann nur zu einem
-der beiden, Änderungen des anderen können unbemerkt übersprungen werden.
-Bis das geklärt ist (siehe `docs/KONZEPT.md`, „Ablage des
-Geräteschlüssels“), in der App ausschließen, unter Android z. B. mit
-`android:dataExtractionRules`/`android:fullBackupContent` und einer Regel
-`<exclude domain="file" path="eversync/" />`.
 
 ## Noch nicht
 

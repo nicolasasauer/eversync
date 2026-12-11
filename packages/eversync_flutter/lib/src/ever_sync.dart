@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:ffi';
 import 'dart:io';
 
 import 'package:eversync/eversync.dart';
@@ -9,7 +8,6 @@ import 'package:eversync_sqlite/eversync_sqlite.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:sqlite3/open.dart';
 
 /// Zustand für die Oberfläche, zusammengefasst aus Planer und Mesh.
 @immutable
@@ -40,9 +38,9 @@ final class EverSyncState {
   /// Relays, die nicht genutzt werden (vorerst gilt nur eines, siehe
   /// [activeRelayOf]); die Oberfläche sollte anbieten, sie zu entfernen.
   List<DeviceRecord> get ignoredRelays => [
-        for (final d in devices)
-          if (d.isRelay && d.fingerprint != relay?.fingerprint) d,
-      ];
+    for (final d in devices)
+      if (d.isRelay && d.fingerprint != relay?.fingerprint) d,
+  ];
 
   /// Sync-Status je Gegenstelle (Fingerabdruck), nur für schon versuchte.
   final Map<String, SyncStatus> peers;
@@ -79,8 +77,14 @@ final class EverSyncState {
 /// ist. Netzwechsel meldet die App über `networkChanges` ([open]);
 /// Hintergrund-Sync des Betriebssystems kommt später.
 final class EverSync with WidgetsBindingObserver {
-  EverSync._(this.replica, this.mesh, this.scheduler, this._store,
-      this.directory, this._observeLifecycle) {
+  EverSync._(
+    this.replica,
+    this.mesh,
+    this.scheduler,
+    this._store,
+    this.directory,
+    this._observeLifecycle,
+  ) {
     _subscriptions = [
       scheduler.runs.listen((_) => unawaited(_refresh())),
       mesh.routes.listen((_) => unawaited(_refresh())),
@@ -115,13 +119,15 @@ final class EverSync with WidgetsBindingObserver {
     Object? bindAddress,
     Stream<Object?>? networkChanges,
   }) async {
-    useSystemSqliteOnLinux();
-    final dir = directory ??
+    final dir =
+        directory ??
         '${(await getApplicationSupportDirectory()).path}/eversync/'
             '${_safeName(schema.app)}';
     Directory(dir).createSync(recursive: true);
-    final identity =
-        loadOrCreateDeviceIdentity('$dir/identity.json', name: deviceName);
+    final identity = loadOrCreateDeviceIdentity(
+      '$dir/identity.json',
+      name: deviceName,
+    );
     final store = SqliteStore.open('$dir/eversync.db');
     try {
       final replica = await Replica.open(
@@ -143,11 +149,17 @@ final class EverSync with WidgetsBindingObserver {
       final scheduler = SyncScheduler(
         replica: replica,
         outcomeJobs: [mesh.outcomeJob],
-        triggers: [mesh.pokes, if (networkChanges != null) networkChanges],
+        triggers: [mesh.pokes, ?networkChanges],
         schedule: schedule,
       );
-      final sync =
-          EverSync._(replica, mesh, scheduler, store, dir, observeLifecycle);
+      final sync = EverSync._(
+        replica,
+        mesh,
+        scheduler,
+        store,
+        dir,
+        observeLifecycle,
+      );
       if (startScheduler) scheduler.start();
       return sync;
     } catch (_) {
@@ -166,13 +178,13 @@ final class EverSync with WidgetsBindingObserver {
     Object? bindAddress,
   }) async {
     Future<DeviceMesh> start(int p) => DeviceMesh.start(
-          replica: replica,
-          identity: identity,
-          name: name,
-          port: p,
-          addresses: addresses,
-          bindAddress: bindAddress,
-        );
+      replica: replica,
+      identity: identity,
+      name: name,
+      port: p,
+      addresses: addresses,
+      bindAddress: bindAddress,
+    );
     try {
       return await start(port);
     } on SocketException {
@@ -200,8 +212,9 @@ final class EverSync with WidgetsBindingObserver {
   final SqliteStore _store;
   final bool _observeLifecycle;
   late final List<StreamSubscription<Object?>> _subscriptions;
-  final ValueNotifier<EverSyncState> _state =
-      ValueNotifier(const EverSyncState());
+  final ValueNotifier<EverSyncState> _state = ValueNotifier(
+    const EverSyncState(),
+  );
   bool _closed = false;
 
   /// Zustand für die Oberfläche; ändert sich nach jeder Runde.
@@ -269,12 +282,12 @@ final class EverSync with WidgetsBindingObserver {
   List<DeviceRecord> _devices = const [];
 
   EverSyncState _snapshot({required bool running}) => EverSyncState(
-        running: running,
-        lastRun: scheduler.lastRun,
-        route: mesh.lastRoute,
-        devices: _devices,
-        peers: mesh.statuses,
-      );
+    running: running,
+    lastRun: scheduler.lastRun,
+    route: mesh.lastRoute,
+    devices: _devices,
+    peers: mesh.statuses,
+  );
 
   /// Hält Planer und Server an und schließt die Datenbank.
   Future<void> close() async {
@@ -317,20 +330,6 @@ DeviceIdentity loadOrCreateDeviceIdentity(String path, {required String name}) {
   }
   tmp.renameSync(path);
   return identity;
-}
-
-/// Unter Linux gibt es oft nur `libsqlite3.so.0` (ohne Entwicklerpaket);
-/// `package:sqlite3` sucht sonst `libsqlite3.so`. Auf Android und iOS
-/// bringt `sqlite3_flutter_libs` SQLite mit.
-void useSystemSqliteOnLinux() {
-  if (!Platform.isLinux) return;
-  open.overrideFor(OperatingSystem.linux, () {
-    try {
-      return DynamicLibrary.open('libsqlite3.so');
-    } on ArgumentError {
-      return DynamicLibrary.open('libsqlite3.so.0');
-    }
-  });
 }
 
 String _safeName(String app) => app.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
