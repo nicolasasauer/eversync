@@ -158,9 +158,15 @@ jobs:
           channel: stable
       # SQLite kommt mit sqlite3 3.x über Build-Hooks, kein Systempaket nötig.
       - run: flutter pub get
+      # Die Analyse des Pakets schließt example/ ein und braucht dessen
+      # Abhängigkeiten.
+      - run: flutter pub get
+        working-directory: packages/eversync_flutter/example
       - run: dart format --output=none --set-exit-if-changed .
       - run: flutter analyze --fatal-infos
       - run: flutter test
+      - run: flutter test
+        working-directory: packages/eversync_flutter/example
 
   eversync_flutter_scanner:
     name: packages/eversync_flutter_scanner (Flutter ${{ matrix.flutter }})
