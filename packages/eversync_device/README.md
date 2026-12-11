@@ -58,6 +58,23 @@ final scheduler = SyncScheduler(replica: replica, jobs: [mesh.job])..start();
 await mesh.syncAll();
 ```
 
+## Blobs (Bilder, Dateien)
+
+Mit `DeviceMesh.start(blobs: FileBlobStore.open(...))`:
+
+- `uploadBlobsToRelay()`: lädt Blobs, auf die der aktuelle Zustand verweist,
+  zum Relay hoch (nach jeder Runde aufrufen; Bestätigtes wird gemerkt).
+- `fetchBlob(ref)`: bei Bedarf holen, lokal, sonst vom Relay, sonst direkt
+  von einem gekoppelten Gerät. Jede Quelle wird geprüft.
+- `prefetchBlobs(maxBlobBytes:, include:, allowed:)`: vorab laden, etwa nur
+  Vorschaubilder (`include`) und nur im WLAN (`allowed` fragt die App).
+- `collectBlobGarbage(grace:)`: entfernt lokale Blobs ohne Verweis (auch
+  ersetzte Fotos) nach einer Wartefrist (Standard 7 Tage).
+- Der Server auf dem Gerät liefert eigene Blobs aus, nimmt aber keine an.
+
+Vorschaubilder sind Sache der App: ein zweites Feld mit einem kleinen Blob
+(z. B. `thumb`), das `include` beim Vorabladen auswählt.
+
 ## Grenzen (Stand Oktober 2026)
 
 - Geräte im WLAN *ankündigen* (mDNS/Bonjour) geht in reinem Dart nicht; das

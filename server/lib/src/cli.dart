@@ -9,6 +9,7 @@ import 'package:sqlite3/open.dart';
 import 'admin.dart';
 import 'admin_password.dart';
 import 'backup.dart';
+import 'blobs.dart';
 import 'control.dart';
 import 'rate_limit.dart';
 import 'relay_server.dart';
@@ -16,7 +17,11 @@ import 'relay_server.dart';
 /// Ein laufendes `eversync-server`: Relay und Weboberfläche.
 final class RunningServer {
   RunningServer._(this.relay, this.admin, this._store, this.backups, this._lock,
-      this._control);
+      this._control, this.blobs, this._blobGc);
+
+  /// Blobs je Namensraum.
+  final RelayBlobs blobs;
+  final Timer _blobGc;
 
   final RelayServer relay;
   final AdminServer admin;
@@ -30,6 +35,7 @@ final class RunningServer {
   /// Beendet beide Server und schließt die Datenbank (wartet laufende
   /// Transaktionen und eine laufende Sicherung ab).
   Future<void> close() async {
+    _blobGc.cancel();
     await backups.stop();
     await _control?.close();
     await admin.close();
@@ -53,6 +59,9 @@ final class ServerConfig {
     this.backupInterval = const Duration(hours: 24),
     this.backupKeep = 7,
     this.ratePerMinute = 600,
+    this.blobDir,
+    this.blobMaxBytes = 1024 * 1024 * 1024,
+    this.blobQuotaBytes = 10 * 1024 * 1024 * 1024,
   });
 
   /// Anfragen je Gerät und Minute (Spitzen bis zur Hälfte sofort). Die
@@ -88,6 +97,15 @@ final class ServerConfig {
   /// Wie viele Sicherungen bleiben.
   final int backupKeep;
 
+  /// Verzeichnis der Blobs (Standard: `<dataDir>/blobs`).
+  final String? blobDir;
+
+  /// Größter angenommener Blob; `null`: unbegrenzt bis zur Protokollgrenze.
+  final int? blobMaxBytes;
+
+  /// Platz für Blobs je Namensraum; `null`: unbegrenzt.
+  final int? blobQuotaBytes;
+
   BackupConfig get backup => BackupConfig(
         dir: backupDir ?? '$dataDir/backups',
         interval: backupInterval,
@@ -121,6 +139,11 @@ Future<RunningServer> _start(ServerConfig config, Directory dir, DataLock lock,
           '(bitte notieren; ändern unter "Passwort ändern")'));
   final store = SqliteRelayStore.open('${dir.path}/relay.db');
   RelayServer? relay;
+  final blobs = RelayBlobs(
+    root: config.blobDir ?? '${dir.path}/blobs',
+    maxBlobBytes: config.blobMaxBytes,
+    quotaBytes: config.blobQuotaBytes,
+  );
   try {
     relay = await RelayServer.start(
       storage: store,
@@ -136,6 +159,7 @@ Future<RunningServer> _start(ServerConfig config, Directory dir, DataLock lock,
       deviceLimit: RateLimiter(
           perMinute: config.ratePerMinute,
           burst: config.ratePerMinute ~/ 2 < 1 ? 1 : config.ratePerMinute ~/ 2),
+      blobsFor: blobs.backendFor,
     );
     final admin = await AdminServer.start(
       relay: relay,
@@ -167,7 +191,23 @@ Future<RunningServer> _start(ServerConfig config, Directory dir, DataLock lock,
             'Weboberfläche.');
       }
     }
-    return RunningServer._(relay, admin, store, backups, lock, control);
+    // Einmal am Tag: Blobs ohne Verweis und liegen gebliebene
+    // Teilübertragungen (älter als 7 Tage) entfernen.
+    final running = relay;
+    Future<void> collect() async {
+      try {
+        final n = await blobs.collectGarbage(
+            running.relay, running.membership.namespaces);
+        if (n > 0) out('Blobs aufgeräumt: $n entfernt');
+      } catch (e) {
+        out('Aufräumen der Blobs fehlgeschlagen: $e');
+      }
+    }
+
+    final blobGc =
+        Timer.periodic(const Duration(hours: 24), (_) => unawaited(collect()));
+    return RunningServer._(
+        relay, admin, store, backups, lock, control, blobs, blobGc);
   } catch (_) {
     await relay?.close();
     await store.close();
@@ -208,6 +248,15 @@ Future<int> runCli(List<String> arguments,
     ..addOption('rate-per-minute',
         help: 'Anfragen je Gerät und Minute',
         defaultsTo: _env('EVERSYNC_RATE_PER_MINUTE', '600'))
+    ..addOption('blob-dir',
+        help: 'Verzeichnis der Blobs (Standard: <data>/blobs)',
+        defaultsTo: Platform.environment['EVERSYNC_BLOB_DIR'])
+    ..addOption('blob-max-mb',
+        help: 'Größter Blob in MB, 0 = bis zur Protokollgrenze (4 GiB)',
+        defaultsTo: _env('EVERSYNC_BLOB_MAX_MB', '1024'))
+    ..addOption('blob-quota-mb',
+        help: 'Platz für Blobs je Namensraum in MB, 0 = unbegrenzt',
+        defaultsTo: _env('EVERSYNC_BLOB_QUOTA_MB', '10240'))
     ..addOption('backup-keep',
         help: 'Wie viele Sicherungen bleiben',
         defaultsTo: _env('EVERSYNC_BACKUP_KEEP', '7'))
@@ -257,6 +306,8 @@ Future<int> runCli(List<String> arguments,
   final backupHours = int.tryParse(args.option('backup-hours')!);
   final backupKeep = int.tryParse(args.option('backup-keep')!);
   final rate = int.tryParse(args.option('rate-per-minute')!);
+  final blobMaxMb = int.tryParse(args.option('blob-max-mb')!);
+  final blobQuotaMb = int.tryParse(args.option('blob-quota-mb')!);
   if (port == null ||
       adminPort == null ||
       drift == null ||
@@ -266,9 +317,14 @@ Future<int> runCli(List<String> arguments,
       backupKeep == null ||
       backupKeep < 1 ||
       rate == null ||
-      rate < 1) {
+      rate < 1 ||
+      blobMaxMb == null ||
+      blobMaxMb < 0 ||
+      blobQuotaMb == null ||
+      blobQuotaMb < 0) {
     out('Ungültige Zahl bei --port, --admin-port, --max-drift-minutes, '
-        '--backup-hours, --backup-keep oder --rate-per-minute.');
+        '--backup-hours, --backup-keep, --rate-per-minute, --blob-max-mb '
+        'oder --blob-quota-mb.');
     return 64;
   }
   final addresses = [
@@ -291,6 +347,9 @@ Future<int> runCli(List<String> arguments,
       backupInterval: backupHours == 0 ? null : Duration(hours: backupHours),
       backupKeep: backupKeep,
       ratePerMinute: rate,
+      blobDir: args.option('blob-dir'),
+      blobMaxBytes: blobMaxMb == 0 ? null : blobMaxMb * 1024 * 1024,
+      blobQuotaBytes: blobQuotaMb == 0 ? null : blobQuotaMb * 1024 * 1024,
     ),
     log: out,
   );
