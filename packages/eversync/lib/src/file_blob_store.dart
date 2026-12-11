@@ -203,6 +203,26 @@ final class FileBlobStore implements BlobStore {
     }
   }
 
+  /// Wann der Blob abgelegt wurde (Änderungszeit der Datei), `null` wenn
+  /// nicht vorhanden.
+  DateTime? storedAt(String hash) {
+    final f = _blobFile(hash);
+    return f.existsSync() ? f.lastModifiedSync() : null;
+  }
+
+  /// Angefangene Übertragungen mit dem Zeitpunkt ihres letzten Blocks.
+  Map<String, DateTime> partialUploads() => {
+        for (final e in Directory('$root/partial').listSync())
+          if (e is Directory &&
+              isValidBlobHash(
+                  e.uri.pathSegments.lastWhere((s) => s.isNotEmpty)))
+            e.uri.pathSegments.lastWhere((s) => s.isNotEmpty): [
+              e.statSync().modified,
+              for (final f in e.listSync())
+                if (f is File) f.lastModifiedSync(),
+            ].reduce((a, b) => a.isAfter(b) ? a : b),
+      };
+
   @override
   Future<BlobManifest?> manifest(String hash) async {
     final bytes = await read(hash);
