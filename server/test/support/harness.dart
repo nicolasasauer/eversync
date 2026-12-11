@@ -33,6 +33,7 @@ final class Node {
     String app = bachelor,
     Duration probeTimeout = const Duration(milliseconds: 500),
     Duration silentPeerProbe = const Duration(days: 1),
+    BlobStore? blobs,
   }) async {
     final replica = await Replica.open(
       schema: schemaFor(app),
@@ -48,6 +49,7 @@ final class Node {
       addresses: (port) async => ['127.0.0.1:$port'],
       probeTimeout: probeTimeout,
       silentPeerProbe: silentPeerProbe,
+      blobs: blobs,
     );
     return Node._(name, replica, mesh);
   }

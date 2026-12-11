@@ -12,7 +12,7 @@ final class TestHttpServer {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
       final body =
-          request.method == 'POST' ? await utf8.decodeStream(request) : null;
+          request.method == 'GET' ? null : await utf8.decodeStream(request);
       final response = await api.handle(ApiRequest(
         request.method,
         request.uri.path,

@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'blob.dart';
+import 'blob_transfer.dart';
 import 'change.dart';
 import 'protocol.dart';
 
@@ -34,11 +36,22 @@ final class ApiResponse {
 /// GET  /v1/hello
 /// POST /v1/changes              {changes: [...]}
 /// GET  /v1/changes?app=…&after=<seq>&limit=500
+/// GET  /v1/blobs/<hash>              Manifest (mit [blobs])
+/// PUT  /v1/blobs/<hash>              Übertragung beginnen → {missing}
+/// GET  /v1/blobs/<hash>/<block>      {data: base64}
+/// PUT  /v1/blobs/<hash>/<block>      {data: base64} → {missing, complete}
 /// ```
 final class SyncApi {
-  SyncApi(this.backend, {this.maxBodyBytes = 16 * 1024 * 1024});
+  SyncApi(this.backend, {this.blobs, this.maxBodyBytes = 16 * 1024 * 1024});
 
   final SyncBackend backend;
+
+  /// Blobs; ohne sie antwortet `/v1/blobs/…` mit 404 und `hello` meldet
+  /// die Fähigkeit [capabilityBlobs] nicht.
+  final BlobBackend? blobs;
+
+  static final RegExp _blobPath =
+      RegExp(r'^/v1/blobs/([^/]+)(?:/([0-9]{1,9}))?$');
 
   /// Größter erlaubter Anfragekörper.
   final int maxBodyBytes;
@@ -46,12 +59,13 @@ final class SyncApi {
   Future<ApiResponse> handle(ApiRequest request) async {
     try {
       return switch ((request.method, request.path)) {
-        ('GET', '/v1/hello') =>
-          ApiResponse(200, (await backend.hello()).toJson()),
+        ('GET', '/v1/hello') => ApiResponse(200, (await _hello()).toJson()),
         ('POST', '/v1/changes') => await _push(request),
         ('GET', '/v1/changes') => await _pull(request),
         (_, '/v1/hello' || '/v1/changes') =>
           _error(405, 'Methode nicht erlaubt'),
+        (_, final String path) when _blobPath.hasMatch(path) =>
+          await _blob(request, _blobPath.firstMatch(path)!),
         _ => _error(404, 'unbekannter Pfad'),
       };
     } on ProtocolException catch (e) {
@@ -99,6 +113,62 @@ final class SyncApi {
         rejected: [...rejected, ...result.rejected],
       ).toJson(),
     );
+  }
+
+  Future<Hello> _hello() async {
+    final h = await backend.hello();
+    if (blobs == null) return h;
+    return Hello(
+      serverId: h.serverId,
+      protocol: h.protocol,
+      time: h.time,
+      maxDrift: h.maxDrift,
+      role: h.role,
+      device: h.device,
+      capabilities: {...h.capabilities, capabilityBlobs},
+    );
+  }
+
+  Future<ApiResponse> _blob(ApiRequest request, RegExpMatch match) async {
+    final b = blobs;
+    if (b == null) return _error(404, 'Blobs werden nicht unterstützt');
+    final hash = match[1]!;
+    if (!isValidBlobHash(hash)) return _error(400, 'ungültiger Hash');
+    final index = match[2] == null ? null : int.parse(match[2]!);
+    Map<String, Object?> body() {
+      final text = request.body;
+      if (text == null) throw const FormatException('Körper fehlt');
+      if (utf8.encode(text).length > maxBodyBytes) {
+        throw const ProtocolException(413, 'Körper zu groß');
+      }
+      final json = jsonDecode(text);
+      if (json is! Map<String, Object?>) {
+        throw const FormatException('Objekt erwartet');
+      }
+      return json;
+    }
+
+    switch ((request.method, index)) {
+      case ('GET', null):
+        final m = await b.manifest(hash);
+        return m == null
+            ? _error(404, 'Blob unbekannt')
+            : ApiResponse(200, m.toJson());
+      case ('PUT', null):
+        final m = BlobManifest.fromJson(body());
+        if (m.hash != hash) return _error(400, 'Hash passt nicht zum Pfad');
+        return ApiResponse(200, {'missing': await b.offer(m)});
+      case ('GET', final int i):
+        return ApiResponse(200, {'data': base64Encode(await b.block(hash, i))});
+      case ('PUT', final int i):
+        final data = body()['data'];
+        if (data is! String) return _error(400, '{data: base64} erwartet');
+        final state = await b.putBlock(hash, i, base64Decode(data));
+        return ApiResponse(
+            200, {'missing': state.missing, 'complete': state.complete});
+      default:
+        return _error(405, 'Methode nicht erlaubt');
+    }
   }
 
   Future<ApiResponse> _pull(ApiRequest request) async {

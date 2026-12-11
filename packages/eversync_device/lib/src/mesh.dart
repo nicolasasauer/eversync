@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:eversync/eversync.dart';
 
@@ -95,6 +96,7 @@ final class DeviceMesh {
     Duration peerFallbackTtl = const Duration(minutes: 10),
     Duration silentPeerProbe = const Duration(minutes: 30),
     bool Function(String fingerprint)? canReach,
+    BlobStore? blobs,
   }) async {
     late final DeviceMesh mesh;
     final server = await DeviceServer.start(
@@ -107,6 +109,7 @@ final class DeviceMesh {
       random: random,
       onFallbackPeer: (fp) => mesh._fallbackSeen[fp] = mesh._now(),
       onPoke: (fp) => mesh._handlePoke(fp),
+      blobs: blobs,
     );
     mesh = DeviceMesh._(
       replica,
@@ -119,7 +122,7 @@ final class DeviceMesh {
       peerFallbackTtl,
       silentPeerProbe,
       canReach,
-    );
+    ).._blobs = blobs;
     await mesh._publishSelf();
     return mesh;
   }
@@ -127,6 +130,165 @@ final class DeviceMesh {
   final Replica replica;
   final DeviceIdentity identity;
   final String name;
+
+  BlobStore? _blobs;
+
+  /// Lokaler Blob-Speicher (`null`: ohne Blobs).
+  BlobStore? get blobs => _blobs;
+
+  /// Blobs mit dem gekoppelten Gerät oder Relay [fingerprint] austauschen
+  /// (über dieselbe angemeldete TLS-Verbindung wie der Sync). `null` ohne
+  /// lokalen Blob-Speicher. Geräte liefern nur aus; hochgeladen wird zum
+  /// Relay ([uploadBlobsToRelay]).
+  BlobTransfer? blobTransfer(String fingerprint) {
+    final local = _blobs;
+    if (local == null) return null;
+    _client(fingerprint);
+    final transport = _clients[fingerprint]!.$2;
+    return BlobTransfer(local: local, remote: BlobClient(transport.request));
+  }
+
+  /// Lädt alle Blobs, auf die der aktuelle Zustand verweist und die hier
+  /// liegen, zum Relay hoch (nicht zu anderen Geräten). Was das Relay schon
+  /// bestätigt hat, merkt sich das Gerät und fragt nicht erneut. Gibt die
+  /// Zahl der hochgeladenen Blobs zurück; ohne Relay oder ohne
+  /// Blob-Speicher 0. Fehler einzelner Blobs brechen ab (nächste Runde
+  /// setzt fort).
+  Future<int> uploadBlobsToRelay() async {
+    final local = _blobs;
+    if (local == null) return 0;
+    final relay = activeRelayOf(await peers());
+    if (relay == null) return 0;
+    final transfer = blobTransfer(relay.fingerprint)!;
+    var uploaded = 0;
+    for (final ref in await referencedBlobs()) {
+      final key = 'blob:uploaded:${relay.fingerprint}:${ref.hash}';
+      if (!ref.isLoadable || await replica.meta(key) != null) continue;
+      if (!await local.has(ref.hash)) continue;
+      await transfer.upload(ref);
+      await replica.setMeta(key, '1');
+      uploaded++;
+    }
+    return uploaded;
+  }
+
+  /// Den Blob [ref] bei Bedarf holen: lokal, sonst vom Relay, sonst direkt
+  /// von einem gekoppelten Gerät (die liefern ihre eigenen aus). Jede Quelle
+  /// wird geprüft; liefert eine Falsches, kommt die nächste dran. Wirft
+  /// [BlobUnavailable], wenn keine Quelle ihn hat.
+  Future<Uint8List> fetchBlob(BlobRef ref) async {
+    final local = _blobs;
+    if (local == null) throw StateError('DeviceMesh ohne Blob-Speicher');
+    final have = await local.read(ref.hash);
+    if (have != null) return have;
+    if (!ref.isLoadable) throw BlobUnavailable(ref, 'unbekanntes Verfahren');
+    final all = await peers();
+    final relay = activeRelayOf(all);
+    final sources = [
+      if (relay != null) relay.fingerprint,
+      for (final p in all)
+        if (!p.isRelay) p.fingerprint,
+    ];
+    final errors = <Object>[];
+    for (final fp in sources) {
+      try {
+        await blobTransfer(fp)!.download(ref);
+        final bytes = await local.read(ref.hash);
+        if (bytes != null) return bytes;
+      } on Object catch (e) {
+        // Nicht erreichbar, hat ihn nicht (404) oder lieferte Falsches:
+        // nächste Quelle.
+        errors.add(e);
+      }
+    }
+    throw BlobUnavailable(
+        ref, errors.isEmpty ? 'keine Gegenstelle' : '$errors');
+  }
+
+  /// Lädt Blobs, auf die der Zustand verweist, vorab (z. B. im WLAN), damit
+  /// sie offline da sind. [include] wählt aus (etwa nur Vorschaubilder),
+  /// [maxBlobBytes] begrenzt die Größe je Blob, [allowed] wird vor jedem
+  /// Blob gefragt (z. B. „noch im WLAN?“). Fehler einzelner Blobs werden
+  /// übersprungen. Gibt die Zahl der geladenen Blobs zurück.
+  Future<int> prefetchBlobs({
+    int maxBlobBytes = 10 * 1024 * 1024,
+    bool Function(BlobRef ref)? include,
+    bool Function()? allowed,
+  }) async {
+    final local = _blobs;
+    if (local == null) return 0;
+    var loaded = 0;
+    for (final ref in await referencedBlobs()) {
+      if (allowed != null && !allowed()) break;
+      if (!ref.isLoadable || ref.size > maxBlobBytes) continue;
+      if (include != null && !include(ref)) continue;
+      if (await local.has(ref.hash)) continue;
+      try {
+        await fetchBlob(ref);
+        loaded++;
+      } on BlobUnavailable {
+        // später erneut
+      }
+    }
+    return loaded;
+  }
+
+  /// Entfernt lokale Blobs, auf die nichts mehr verweist (weder der
+  /// Zustand noch in Quarantäne gehaltene Änderungen),
+  /// sobald das seit [grace] so ist. Gibt die entfernten Hashes zurück.
+  ///
+  /// Die Wartefrist schützt Blobs, deren Verweis noch unterwegs ist (z. B.
+  /// gerade abgelegt, Änderung noch nicht geschrieben).
+  Future<List<String>> collectBlobGarbage(
+      {Duration grace = const Duration(days: 7)}) async {
+    final local = _blobs;
+    if (local == null) return const [];
+    final keep = {
+      for (final r in await referencedBlobs()) r.hash,
+      // Quarantäne: kann noch bestätigt werden und braucht dann den Blob.
+      // Ausstehende Änderungen nicht: Ihr Verweis ist entweder im Zustand
+      // oder ersetzt (und wird nirgends mehr gebraucht); ohne Relay leerte
+      // sich die Outbox sonst nie.
+      for (final q in await replica.quarantine())
+        for (final r in blobRefsIn(q.change.fields)) r.hash,
+    };
+    final now = _now();
+    final removed = <String>[];
+    for (final hash in await local.list()) {
+      final key = 'blob:orphan:$hash';
+      if (keep.contains(hash)) {
+        if (await replica.meta(key) != null) await replica.setMeta(key, null);
+        continue;
+      }
+      final since = int.tryParse(await replica.meta(key) ?? '');
+      if (since == null) {
+        await replica.setMeta(key, '$now');
+      } else if (now - since >= grace.inMilliseconds) {
+        await local.delete(hash);
+        await replica.setMeta(key, null);
+        removed.add(hash);
+      }
+    }
+    return removed;
+  }
+
+  /// Alle Blob-Verweise im aktuellen Zustand der App (ohne Duplikate).
+  Future<List<BlobRef>> referencedBlobs() async {
+    final found = <String, BlobRef>{};
+    for (final MapEntry(key: name, value: def)
+        in replica.schema.collections.entries) {
+      final states = def.kind == CollectionKind.records
+          ? await replica.list(name)
+          : await replica.entries(name);
+      for (final s in states) {
+        for (final ref in blobRefsIn(s.values)) {
+          found.putIfAbsent(ref.hash, () => ref);
+        }
+      }
+    }
+    return found.values.toList();
+  }
+
   final Future<List<String>> Function(int port) _addresses;
   final DeviceServer server;
   final int Function() _now;
@@ -569,4 +731,15 @@ bool _isTailscale(String ip) {
   final a = int.tryParse(parts[0]) ?? 0;
   final b = int.tryParse(parts[1]) ?? 0;
   return a == 100 && b >= 64 && b < 128;
+}
+
+/// Kein Gerät und kein Relay konnte den Blob liefern.
+final class BlobUnavailable implements Exception {
+  const BlobUnavailable(this.ref, this.reason);
+
+  final BlobRef ref;
+  final String reason;
+
+  @override
+  String toString() => 'BlobUnavailable(${ref.hash}): $reason';
 }
