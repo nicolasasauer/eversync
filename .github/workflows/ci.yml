@@ -72,6 +72,27 @@ jobs:
         env:
           EVERSYNC_PROPERTY_RUNS: '300'
 
+  eversync_drift:
+    name: packages/eversync_drift (Dart ${{ matrix.sdk }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: ['3.5.0', stable]
+    defaults:
+      run:
+        working-directory: packages/eversync_drift
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: ${{ matrix.sdk }}
+      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-0
+      - run: dart pub get
+      - run: dart format --output=none --set-exit-if-changed .
+      - run: dart analyze --fatal-infos
+      - run: dart test
+
   eversync_device:
     name: packages/eversync_device (Dart ${{ matrix.sdk }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
