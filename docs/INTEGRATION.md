@@ -7,7 +7,7 @@ Am Beispiel **focus-flow** (Lern-Tracking, sqflite, eigener Mesh-Sync). Stand: 1
 | Punkt | Stand |
 |---|---|
 | `eversync_flutter` mit `sqlite3` 3.x | **entschieden (11.12.2026), PR #30.** Mindestversion Flutter 3.38 (Dart 3.10). focus-flow zieht über `sqflite_common_ffi` bereits `sqlite3` 3.x; mit dem alten `eversync_flutter` (2.x) löste das nicht auf. |
-| Bezug der Pakete | **offen.** eversync ist privat. Wie die App (und ihre CI) es lädt, steht nur in Abschnitt 2 und lässt sich dort austauschen. |
+| Bezug der Pakete | **öffentlich (11.12.2026).** Git-URL ohne Token, auch in der CI der App (Abschnitt 2). |
 | Relay | `eversync-server` als Container auf dem Pi im Tailnet (`server/README.md`). Ohne Relay synchronisieren die Geräte direkt miteinander. |
 
 ## 1. Zielbild
@@ -25,7 +25,7 @@ App-Code ──schreibt──▶ Replica (eversync.db) ──Sync──▶ Relay
 
 ## 2. Abhängigkeiten
 
-Die Bezugsart steht **nur hier**. Ändert sie sich (privat mit Deploy-Key, öffentlich, eigene Paketquelle), ändert sich nur dieser Block in `pubspec.yaml` der App.
+eversync ist öffentlich: Die Pakete kommen als Git-Abhängigkeit **ohne Token**, lokal wie in der CI. Die Bezugsart steht nur in diesem Block der `pubspec.yaml` der App und lässt sich dort austauschen.
 
 ```yaml
 # ── eversync: Bezug (nur hier ändern) ───────────────────────────────
@@ -44,10 +44,11 @@ dependencies:
 ```
 
 - `eversync_flutter` exportiert `eversync` und `eversync_device` mit; weitere Einträge sind nicht nötig. Beide Pakete kommen so automatisch aus derselben Quelle und Version (YAML-Anker `&eversync_url`, `&eversync_ref`; Merge-Schlüssel `<<:` versteht `pub` nicht).
-- Mögliche Bezugsarten, je nach Entscheidung:
-  - **öffentliches Repo:** wie oben, nichts weiter nötig.
-  - **privates Repo:** wie oben; die CI der App braucht einen Deploy-Key oder Token als Secret und `git config url."https://x-access-token:${TOKEN}@github.com/".insteadOf "https://github.com/"` vor `flutter pub get`. Lokal genügt der normale GitHub-Zugang.
-  - **Pfad** (Entwicklung beider Repos nebeneinander): `path: ../eversync/packages/eversync_flutter` statt `git:`, auch über `pubspec_overrides.yaml`, das nicht eingecheckt wird.
+- **Standard:** wie oben, öffentliche Git-URL, fester `ref` (Commit oder Tag). Nichts weiter nötig, auch nicht in der CI.
+- Alternativen:
+  - **Pfad** (beide Repos nebeneinander entwickeln): `path: ../eversync/packages/eversync_flutter` statt `git:`, am besten in einer `pubspec_overrides.yaml`, die nicht eingecheckt wird. So bleibt die `pubspec.yaml` beim Standard.
+  - **Fork oder Spiegel:** nur `url:` im Block oben ändern.
+  - **Privat** (falls eversync wieder privat würde): wie oben; die CI der App braucht dann einen Token als Secret und `git config --global url."https://x-access-token:${TOKEN}@github.com/".insteadOf "https://github.com/"` vor `flutter pub get`.
 - Mindestversion: **Flutter 3.38 (Dart 3.10)**.
 
 Plattformen: Android braucht die Berechtigung `INTERNET`, macOS die Entitlements `com.apple.security.network.server`, `…network.client` und `keychain-access-groups` (Geräteschlüssel), iOS und macOS `NSCameraUsageDescription` für den Scanner (`packages/eversync_flutter/README.md`, `packages/eversync_flutter_scanner/README.md`).
@@ -307,7 +308,7 @@ await sync.replica.importRecords(
 ## 12. Prüfliste
 
 - [ ] `eversync_flutter` ab PR #30 (Flutter ≥ 3.38)
-- [ ] Bezug der Pakete geklärt, CI der App kommt an eversync (Abschnitt 2)
+- [ ] Abhängigkeiten mit öffentlicher Git-URL und festem `ref` (Abschnitt 2)
 - [ ] Schema (Abschnitt 3), `EverSync.open` (4), Projektion (5), `EverSyncSessionStore` (6)
 - [ ] Import vor `projection.start()` (7), Papierkorb als Feld
 - [ ] Timer-Logik auf `replica.updates` (8)
