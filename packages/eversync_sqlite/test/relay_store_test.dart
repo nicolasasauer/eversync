@@ -8,6 +8,7 @@ import 'dart:math';
 import 'package:eversync/eversync.dart';
 import 'package:eversync_sqlite/eversync_sqlite.dart';
 import 'package:sqlite3/sqlite3.dart';
+import 'package:eversync_sqlite/src/compat.dart';
 import 'package:test/test.dart';
 
 import 'support/helpers.dart';
@@ -144,7 +145,7 @@ void main() {
       await SqliteRelayStore.open(newer).close();
       final db = sqlite3.open(newer);
       db.execute('PRAGMA user_version = 99');
-      db.dispose();
+      closeDatabase(db);
       expect(() => SqliteRelayStore.open(newer), throwsStateError);
 
       // Und umgekehrt: Die Relay-Datei ist kein Speicher für eine Kopie.

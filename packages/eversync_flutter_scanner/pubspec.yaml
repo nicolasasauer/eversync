@@ -1,0 +1,23 @@
+name: eversync_flutter_scanner
+description: >-
+  Kamera-Scanner für die Kopplung in eversync_flutter (Android, iOS, macOS,
+  Web). Optional: Ohne dieses Paket bleibt das Abtippen des Codes.
+version: 0.1.0-dev
+repository: https://github.com/nicolasasauer/eversync
+publish_to: none
+
+environment:
+  sdk: ^3.5.0
+  flutter: '>=3.24.0'
+
+dependencies:
+  eversync_flutter:
+    path: ../eversync_flutter
+  flutter:
+    sdk: flutter
+  mobile_scanner: '>=5.2.3 <8.0.0'
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  lints: '>=4.0.0 <7.0.0'

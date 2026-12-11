@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:eversync/eversync.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'compat.dart';
+
 /// Dauerhafter Speicher für eine [Replica] in einer SQLite-Datei.
 ///
 /// - Jede [transaction] ist eine SQLite-Transaktion (`BEGIN IMMEDIATE` …
@@ -38,7 +40,7 @@ final class SqliteStore implements SyncStore {
     try {
       store._setUp();
     } catch (_) {
-      db.dispose();
+      closeDatabase(db);
       rethrow;
     }
     return store;
@@ -164,7 +166,7 @@ final class SqliteStore implements SyncStore {
     if (_closed) return;
     _closed = true;
     await _tail;
-    _db.dispose();
+    closeDatabase(_db);
   }
 }
 

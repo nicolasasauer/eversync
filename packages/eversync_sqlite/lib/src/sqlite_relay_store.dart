@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:eversync/eversync.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'compat.dart';
+
 /// Dauerhafte Datenhaltung des Relays auf SQLite.
 ///
 /// - Ein Protokoll aller Namensräume, `seq` lückenlos 1..n. Es wird nie
@@ -32,7 +34,7 @@ final class SqliteRelayStore implements RelayStore {
     try {
       return SqliteRelayStore._(db, _setUp(db));
     } catch (_) {
-      db.dispose();
+      closeDatabase(db);
       rethrow;
     }
   }
@@ -183,7 +185,7 @@ final class SqliteRelayStore implements RelayStore {
         // Alles in die Datei schreiben, damit nur sie umbenannt werden muss.
         db.execute('PRAGMA journal_mode = DELETE');
       } finally {
-        db.dispose();
+        closeDatabase(db);
       }
     } catch (_) {
       _deleteDatabase(staging);
@@ -233,7 +235,7 @@ final class SqliteRelayStore implements RelayStore {
       _check(db);
       return db.select('SELECT count(*) FROM log').single.columnAt(0) as int;
     } finally {
-      db.dispose();
+      closeDatabase(db);
     }
   }
 
@@ -249,7 +251,7 @@ final class SqliteRelayStore implements RelayStore {
     if (_closed) return;
     _closed = true;
     await _tail;
-    _db.dispose();
+    closeDatabase(_db);
   }
 }
 

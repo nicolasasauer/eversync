@@ -162,6 +162,27 @@ jobs:
       - run: flutter analyze --fatal-infos
       - run: flutter test
 
+  eversync_flutter_scanner:
+    name: packages/eversync_flutter_scanner (Flutter ${{ matrix.flutter }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        flutter: ['3.24.5', stable]
+    defaults:
+      run:
+        working-directory: packages/eversync_flutter_scanner
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ matrix.flutter != 'stable' && matrix.flutter || '' }}
+          channel: stable
+      - run: flutter pub get
+      - run: dart format --output=none --set-exit-if-changed .
+      - run: flutter analyze --fatal-infos
+      - run: flutter test
+
   docker:
     name: Docker-Image (amd64, arm64)
     needs: [eversync, eversync_sqlite, eversync_device, eversync_server]

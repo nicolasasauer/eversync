@@ -9,12 +9,18 @@ import 'package:sqlite3/open.dart';
 import 'admin.dart';
 import 'admin_password.dart';
 import 'backup.dart';
+import 'blobs.dart';
+import 'control.dart';
 import 'relay_server.dart';
 
 /// Ein laufendes `eversync-server`: Relay und Weboberfläche.
 final class RunningServer {
-  RunningServer._(
-      this.relay, this.admin, this._store, this.backups, this._lock);
+  RunningServer._(this.relay, this.admin, this._store, this.backups, this._lock,
+      this._control, this.blobs, this._blobGc);
+
+  /// Blobs je Namensraum.
+  final RelayBlobs blobs;
+  final Timer _blobGc;
 
   final RelayServer relay;
   final AdminServer admin;
@@ -23,11 +29,14 @@ final class RunningServer {
   /// Die laufende Sicherung.
   final BackupSchedule backups;
   final DataLock? _lock;
+  final ControlServer? _control;
 
   /// Beendet beide Server und schließt die Datenbank (wartet laufende
   /// Transaktionen und eine laufende Sicherung ab).
   Future<void> close() async {
+    _blobGc.cancel();
     await backups.stop();
+    await _control?.close();
     await admin.close();
     await relay.close();
     await _store.close();
@@ -48,6 +57,9 @@ final class ServerConfig {
     this.backupDir,
     this.backupInterval = const Duration(hours: 24),
     this.backupKeep = 7,
+    this.blobDir,
+    this.blobMaxBytes = 1024 * 1024 * 1024,
+    this.blobQuotaBytes = 10 * 1024 * 1024 * 1024,
   });
 
   /// Verzeichnis für `relay.db`, `identity.json` und `admin.json`.
@@ -78,6 +90,15 @@ final class ServerConfig {
 
   /// Wie viele Sicherungen bleiben.
   final int backupKeep;
+
+  /// Verzeichnis der Blobs (Standard: `<dataDir>/blobs`).
+  final String? blobDir;
+
+  /// Größter angenommener Blob; `null`: unbegrenzt bis zur Protokollgrenze.
+  final int? blobMaxBytes;
+
+  /// Platz für Blobs je Namensraum; `null`: unbegrenzt.
+  final int? blobQuotaBytes;
 
   BackupConfig get backup => BackupConfig(
         dir: backupDir ?? '$dataDir/backups',
@@ -112,6 +133,11 @@ Future<RunningServer> _start(ServerConfig config, Directory dir, DataLock lock,
           '(bitte notieren; ändern unter "Passwort ändern")'));
   final store = SqliteRelayStore.open('${dir.path}/relay.db');
   RelayServer? relay;
+  final blobs = RelayBlobs(
+    root: config.blobDir ?? '${dir.path}/blobs',
+    maxBlobBytes: config.blobMaxBytes,
+    quotaBytes: config.blobQuotaBytes,
+  );
   try {
     relay = await RelayServer.start(
       storage: store,
@@ -124,6 +150,7 @@ Future<RunningServer> _start(ServerConfig config, Directory dir, DataLock lock,
           : (_) async => List.of(config.addresses),
       maxDrift: config.maxDrift,
       log: out,
+      blobsFor: blobs.backendFor,
     );
     final admin = await AdminServer.start(
       relay: relay,
@@ -145,7 +172,33 @@ Future<RunningServer> _start(ServerConfig config, Directory dir, DataLock lock,
           '${config.backup.dir} (die neuesten ${config.backupKeep} bleiben).');
       backups.start();
     }
-    return RunningServer._(relay, admin, store, backups, lock);
+    ControlServer? control;
+    if (controlSocketSupported) {
+      try {
+        control = await ControlServer.start(dataDir: dir.path, relay: relay);
+      } catch (e) {
+        // Ohne Steuer-Socket läuft alles außer `eversync-server invite`.
+        out('Steuer-Socket nicht verfügbar ($e); Einladungen dann über die '
+            'Weboberfläche.');
+      }
+    }
+    // Einmal am Tag: Blobs ohne Verweis und liegen gebliebene
+    // Teilübertragungen (älter als 7 Tage) entfernen.
+    final running = relay;
+    Future<void> collect() async {
+      try {
+        final n = await blobs.collectGarbage(
+            running.relay, running.membership.namespaces);
+        if (n > 0) out('Blobs aufgeräumt: $n entfernt');
+      } catch (e) {
+        out('Aufräumen der Blobs fehlgeschlagen: $e');
+      }
+    }
+
+    final blobGc =
+        Timer.periodic(const Duration(hours: 24), (_) => unawaited(collect()));
+    return RunningServer._(
+        relay, admin, store, backups, lock, control, blobs, blobGc);
   } catch (_) {
     await relay?.close();
     await store.close();
@@ -183,6 +236,15 @@ Future<int> runCli(List<String> arguments,
     ..addOption('backup-hours',
         help: 'Abstand der Sicherungen in Stunden, 0 schaltet sie ab',
         defaultsTo: _env('EVERSYNC_BACKUP_HOURS', '24'))
+    ..addOption('blob-dir',
+        help: 'Verzeichnis der Blobs (Standard: <data>/blobs)',
+        defaultsTo: Platform.environment['EVERSYNC_BLOB_DIR'])
+    ..addOption('blob-max-mb',
+        help: 'Größter Blob in MB, 0 = bis zur Protokollgrenze (4 GiB)',
+        defaultsTo: _env('EVERSYNC_BLOB_MAX_MB', '1024'))
+    ..addOption('blob-quota-mb',
+        help: 'Platz für Blobs je Namensraum in MB, 0 = unbegrenzt',
+        defaultsTo: _env('EVERSYNC_BLOB_QUOTA_MB', '10240'))
     ..addOption('backup-keep',
         help: 'Wie viele Sicherungen bleiben',
         defaultsTo: _env('EVERSYNC_BACKUP_KEEP', '7'))
@@ -211,6 +273,8 @@ Future<int> runCli(List<String> arguments,
         return 64;
       }
       return _restore(args.rest[1], dataDir, out);
+    case 'invite':
+      return _invite(dataDir, log ?? stdout.writeln);
     case 'reset-admin-password':
       Directory(dataDir).createSync(recursive: true);
       final password = AdminPassword.reset('$dataDir/admin.json');
@@ -229,6 +293,8 @@ Future<int> runCli(List<String> arguments,
   final drift = int.tryParse(args.option('max-drift-minutes')!);
   final backupHours = int.tryParse(args.option('backup-hours')!);
   final backupKeep = int.tryParse(args.option('backup-keep')!);
+  final blobMaxMb = int.tryParse(args.option('blob-max-mb')!);
+  final blobQuotaMb = int.tryParse(args.option('blob-quota-mb')!);
   if (port == null ||
       adminPort == null ||
       drift == null ||
@@ -236,9 +302,13 @@ Future<int> runCli(List<String> arguments,
       backupHours == null ||
       backupHours < 0 ||
       backupKeep == null ||
-      backupKeep < 1) {
+      backupKeep < 1 ||
+      blobMaxMb == null ||
+      blobMaxMb < 0 ||
+      blobQuotaMb == null ||
+      blobQuotaMb < 0) {
     out('Ungültige Zahl bei --port, --admin-port, --max-drift-minutes, '
-        '--backup-hours oder --backup-keep.');
+        '--backup-hours, --backup-keep, --blob-max-mb oder --blob-quota-mb.');
     return 64;
   }
   final addresses = [
@@ -260,6 +330,9 @@ Future<int> runCli(List<String> arguments,
       backupDir: backupDir,
       backupInterval: backupHours == 0 ? null : Duration(hours: backupHours),
       backupKeep: backupKeep,
+      blobDir: args.option('blob-dir'),
+      blobMaxBytes: blobMaxMb == 0 ? null : blobMaxMb * 1024 * 1024,
+      blobQuotaBytes: blobQuotaMb == 0 ? null : blobQuotaMb * 1024 * 1024,
     ),
     log: out,
   );
@@ -289,6 +362,36 @@ Future<int> _backupNow(
     return 1;
   } finally {
     await store.close();
+  }
+}
+
+/// `eversync-server invite`: Einladung vom laufenden Server holen und als
+/// QR-Code im Terminal ausgeben (für den Pi ohne Bildschirm, im Container
+/// mit `docker exec -it eversync-server eversync-server invite`).
+Future<int> _invite(String dataDir, void Function(String) out) async {
+  if (!controlSocketSupported) {
+    out('Unter Windows bitte die Weboberfläche nutzen.');
+    return 1;
+  }
+  try {
+    final inv = await requestInvitation(dataDir);
+    final minutes = ((inv['expiresAt']! as int) -
+            DateTime.now().millisecondsSinceEpoch +
+            30000) ~/
+        60000;
+    out(qrTerminal(inv['uri']! as String,
+        ansi: stdout.hasTerminal && stdout.supportsAnsiEscapes));
+    out('In der App „Mit Gerät oder Relay verbinden“ wählen und den QR-Code '
+        'scannen, oder den Code eintippen:');
+    out('');
+    out('    ${inv['code']}');
+    out('');
+    out('Adressen: ${(inv['addresses']! as List).join(', ')}');
+    out('Gültig für ein Gerät und etwa $minutes min.');
+    return 0;
+  } on StateError catch (e) {
+    out(e.message);
+    return 1;
   }
 }
 
@@ -335,6 +438,7 @@ String _usage(ArgParser parser) => 'eversync-server [Befehl] [Optionen]\n\n'
     'Befehle:\n'
     '  serve                  Relay und Weboberfläche starten (Standard)\n'
     '  reset-admin-password   Neues Admin-Passwort erzeugen und ausgeben\n'
+    '  invite                 Einladung als QR-Code und Code (Server läuft)\n'
     '  backup                 Sofort eine Sicherung schreiben\n'
     '  restore <Verzeichnis>  Sicherung zurückspielen (Server gestoppt)\n\n'
     'Optionen (auch als Umgebungsvariable EVERSYNC_…):\n${parser.usage}';

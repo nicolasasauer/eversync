@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:eversync/eversync.dart';
 import 'package:eversync_sqlite/eversync_sqlite.dart';
 import 'package:sqlite3/sqlite3.dart';
+import 'package:eversync_sqlite/src/compat.dart';
 import 'package:test/test.dart';
 
 import 'support/helpers.dart';
@@ -64,10 +65,10 @@ void main() {
     final db = sqlite3.open(path)
       ..execute('CREATE TABLE notes (x TEXT)')
       ..execute("INSERT INTO notes VALUES ('wichtig')");
-    db.dispose();
+    closeDatabase(db);
     expect(() => SqliteStore.open(path), throwsStateError);
     final again = sqlite3.open(path);
-    addTearDown(again.dispose);
+    addTearDown(() => closeDatabase(again));
     expect(again.select('SELECT x FROM notes').single['x'], 'wichtig');
     expect(
         again.select("SELECT name FROM sqlite_master WHERE name = 'changes'"),
@@ -77,7 +78,7 @@ void main() {
   test('Datei einer neueren Version wird abgelehnt', () async {
     await SqliteStore.open(path).close();
     final db = sqlite3.open(path)..execute('PRAGMA user_version = 99');
-    db.dispose();
+    closeDatabase(db);
     expect(
         () => SqliteStore.open(path),
         throwsA(isA<StateError>()

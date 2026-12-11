@@ -19,9 +19,14 @@ import 'pairing.dart';
 /// ([SyncApi] auf [ReplicaPeer]), nur mit gültigem Token eines Geräts, das
 /// noch in der Liste steht.
 final class DeviceServer {
-  DeviceServer._(
-      this._server, this.replica, this.gate, this._onFallbackPeer, this._onPoke)
-      : _api = SyncApi(ReplicaPeer(replica));
+  DeviceServer._(this._server, this.replica, this.gate, this._onFallbackPeer,
+      this._onPoke, BlobStore? blobs)
+      : _api = SyncApi(ReplicaPeer(replica),
+            // Ausliefern ja, annehmen nein: Andere Geräte sollen nicht den
+            // Speicher dieses Geräts füllen. Hochgeladen wird zum Relay.
+            blobs: blobs == null
+                ? null
+                : StoreBlobBackend(blobs, acceptUploads: false));
 
   static Future<DeviceServer> start({
     required Replica replica,
@@ -34,6 +39,7 @@ final class DeviceServer {
     Duration sessionTtl = const Duration(hours: 1),
     void Function(String fingerprint)? onFallbackPeer,
     Future<bool> Function(String fingerprint)? onPoke,
+    BlobStore? blobs,
   }) async {
     final context = SecurityContext(withTrustedRoots: false)
       ..useCertificateChainBytes(utf8.encode(identity.certificatePem))
@@ -55,6 +61,7 @@ final class DeviceServer {
       ),
       onFallbackPeer,
       onPoke,
+      blobs,
     );
     server.listen(s._handle, onError: (Object _) {});
     return s;
@@ -110,7 +117,7 @@ final class DeviceServer {
         if (request.method == 'POST' && request.uri.path == '/v1/poke') {
           return (200, {'relay': await _onPoke?.call(session.device) ?? false});
         }
-        final body = request.method == 'POST' ? await readBody(request) : null;
+        final body = request.method == 'GET' ? null : await readBody(request);
         final response = await _api.handle(ApiRequest(
           request.method,
           request.uri.path,

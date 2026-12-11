@@ -18,6 +18,7 @@ Robuste, offline-first Synchronisierung für eigene Flutter/Dart-Apps – über 
 | [`packages/eversync_drift`](packages/eversync_drift) | bestehende Drift-Datenbank einer App anbinden: Import vorhandener Daten, Rückschreiben in die Tabellen (`DriftProjectionTarget`) | umgesetzt |
 | [`packages/eversync_device`](packages/eversync_device) | Server auf dem Gerät, Kopplung per QR-Code/Code, synchronisierte Geräteliste | umgesetzt |
 | [`packages/eversync_flutter`](packages/eversync_flutter) | `EverSync.open` für Apps (SQLite, Identität, Server, Planer), Lebenszyklus, Status- und Geräteseite, „Powered by EverSync“ | Grundlage umgesetzt; Hintergrund-Sync und Gerätesuche im WLAN geplant |
+| [`packages/eversync_flutter_scanner`](packages/eversync_flutter_scanner) | optionaler Kamera-Scanner für die Kopplung (`scanEverSyncQrCode`) | umgesetzt |
 | [`server/`](server) | Relay auf dem Pi (`eversync-server`): gekoppelt wie ein Gerät, Weboberfläche mit Admin-Passwort, SQLite, laufende Sicherung, Docker-Image für arm64/amd64 | Meilenstein 4 |
 
 ## Schnellstart

@@ -28,9 +28,22 @@ final replica = await Replica.open(
 await store.close();
 ```
 
-## In Flutter-Apps
+## Versionen von `package:sqlite3`
 
-`package:sqlite3` braucht eine SQLite-Bibliothek zur Laufzeit:
+Erlaubt sind 2.x und 3.x. Mit Dart 3.5 bis 3.9 gibt es nur 2.x; ab Dart 3.10
+löst `pub` 3.x auf, sofern die App nichts anderes verlangt. Das ist wichtig
+für Apps mit aktuellem Drift (ab etwa 2.32 nur noch mit `sqlite3` 3.x). Die
+CI prüft beide Hauptversionen (Dart 3.5.0 → 2.x, stable → 3.x).
+
+Unterschiede für die App:
+
+- **3.x** bringt SQLite über Build-Hooks selbst mit. `sqlite3_flutter_libs`
+  fällt weg, ebenso `package:sqlite3/open.dart`.
+- **2.x** braucht eine SQLite-Bibliothek zur Laufzeit (siehe unten).
+
+## In Flutter-Apps (mit `sqlite3` 2.x)
+
+`package:sqlite3` 2.x braucht eine SQLite-Bibliothek zur Laufzeit:
 
 - **Android, iOS, macOS, Windows, Linux:** `sqlite3_flutter_libs` als
   Abhängigkeit der App hinzufügen. Es liefert eine aktuelle SQLite-Version
