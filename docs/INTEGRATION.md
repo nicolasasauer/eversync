@@ -6,8 +6,8 @@ Am Beispiel **focus-flow** (Lern-Tracking, sqflite, eigener Mesh-Sync). Stand: 1
 
 | Punkt | Stand |
 |---|---|
-| `eversync_flutter` mit `sqlite3` 3.x | **offen.** focus-flow zieht über `sqflite_common_ffi` bereits `sqlite3` 3.5. `eversync_flutter` hängt noch an `sqlite3` 2.x und `sqlite3_flutter_libs`; beides zusammen löst nicht auf. Erst nach der Umstellung von `eversync_flutter` (Flutter ≥ 3.38, `docs/PLAN.md`) einbinden. |
-| Zugriff auf das Repo eversync | **offen.** eversync ist privat; die App lädt es als Git-Abhängigkeit. Die CI der App braucht dafür Zugriff (öffentlich machen oder Deploy-Key als Secret). |
+| `eversync_flutter` mit `sqlite3` 3.x | **entschieden (11.12.2026), PR #30.** Mindestversion Flutter 3.38 (Dart 3.10). focus-flow zieht über `sqflite_common_ffi` bereits `sqlite3` 3.x; mit dem alten `eversync_flutter` (2.x) löste das nicht auf. |
+| Bezug der Pakete | **offen.** eversync ist privat. Wie die App (und ihre CI) es lädt, steht nur in Abschnitt 2 und lässt sich dort austauschen. |
 | Relay | `eversync-server` als Container auf dem Pi im Tailnet (`server/README.md`). Ohne Relay synchronisieren die Geräte direkt miteinander. |
 
 ## 1. Zielbild
@@ -25,21 +25,30 @@ App-Code ──schreibt──▶ Replica (eversync.db) ──Sync──▶ Relay
 
 ## 2. Abhängigkeiten
 
+Die Bezugsart steht **nur hier**. Ändert sie sich (privat mit Deploy-Key, öffentlich, eigene Paketquelle), ändert sich nur dieser Block in `pubspec.yaml` der App.
+
 ```yaml
+# ── eversync: Bezug (nur hier ändern) ───────────────────────────────
 dependencies:
   eversync_flutter:
     git:
-      url: https://github.com/nicolasasauer/eversync
+      url: &eversync_url https://github.com/nicolasasauer/eversync  # ← Quelle
+      ref: &eversync_ref <Commit oder Tag>                           # ← Version
       path: packages/eversync_flutter
-      ref: <Commit oder Tag>
   eversync_flutter_scanner:        # QR-Code scannen (Android, iOS, macOS)
     git:
-      url: https://github.com/nicolasasauer/eversync
+      url: *eversync_url
+      ref: *eversync_ref
       path: packages/eversync_flutter_scanner
-      ref: <derselbe Commit>
+# ────────────────────────────────────────────────────────────────────
 ```
 
-`eversync_flutter` exportiert `eversync` und `eversync_device` mit; weitere Einträge sind nicht nötig. Immer einen festen `ref` angeben und alle eversync-Pakete auf denselben setzen.
+- `eversync_flutter` exportiert `eversync` und `eversync_device` mit; weitere Einträge sind nicht nötig. Beide Pakete kommen so automatisch aus derselben Quelle und Version (YAML-Anker `&eversync_url`, `&eversync_ref`; Merge-Schlüssel `<<:` versteht `pub` nicht).
+- Mögliche Bezugsarten, je nach Entscheidung:
+  - **öffentliches Repo:** wie oben, nichts weiter nötig.
+  - **privates Repo:** wie oben; die CI der App braucht einen Deploy-Key oder Token als Secret und `git config url."https://x-access-token:${TOKEN}@github.com/".insteadOf "https://github.com/"` vor `flutter pub get`. Lokal genügt der normale GitHub-Zugang.
+  - **Pfad** (Entwicklung beider Repos nebeneinander): `path: ../eversync/packages/eversync_flutter` statt `git:`, auch über `pubspec_overrides.yaml`, das nicht eingecheckt wird.
+- Mindestversion: **Flutter 3.38 (Dart 3.10)**.
 
 Plattformen: Android braucht die Berechtigung `INTERNET`, macOS die Entitlements `com.apple.security.network.server`, `…network.client` und `keychain-access-groups` (Geräteschlüssel), iOS und macOS `NSCameraUsageDescription` für den Scanner (`packages/eversync_flutter/README.md`, `packages/eversync_flutter_scanner/README.md`).
 
@@ -297,8 +306,8 @@ await sync.replica.importRecords(
 
 ## 12. Prüfliste
 
-- [ ] `eversync_flutter` mit `sqlite3` 3.x verfügbar (Abschnitt 0)
-- [ ] Zugriff der CI auf das Repo eversync
+- [ ] `eversync_flutter` ab PR #30 (Flutter ≥ 3.38)
+- [ ] Bezug der Pakete geklärt, CI der App kommt an eversync (Abschnitt 2)
 - [ ] Schema (Abschnitt 3), `EverSync.open` (4), Projektion (5), `EverSyncSessionStore` (6)
 - [ ] Import vor `projection.start()` (7), Papierkorb als Feld
 - [ ] Timer-Logik auf `replica.updates` (8)
