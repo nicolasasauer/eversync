@@ -10,6 +10,7 @@ import 'admin.dart';
 import 'admin_password.dart';
 import 'backup.dart';
 import 'control.dart';
+import 'rate_limit.dart';
 import 'relay_server.dart';
 
 /// Ein laufendes `eversync-server`: Relay und Weboberfläche.
@@ -51,7 +52,12 @@ final class ServerConfig {
     this.backupDir,
     this.backupInterval = const Duration(hours: 24),
     this.backupKeep = 7,
+    this.ratePerMinute = 600,
   });
+
+  /// Anfragen je Gerät und Minute (Spitzen bis zur Hälfte sofort). Die
+  /// Anmeldung ist zusätzlich je IP-Adresse begrenzt (30 je Minute).
+  final int ratePerMinute;
 
   /// Verzeichnis für `relay.db`, `identity.json` und `admin.json`.
   final String dataDir;
@@ -127,6 +133,9 @@ Future<RunningServer> _start(ServerConfig config, Directory dir, DataLock lock,
           : (_) async => List.of(config.addresses),
       maxDrift: config.maxDrift,
       log: out,
+      deviceLimit: RateLimiter(
+          perMinute: config.ratePerMinute,
+          burst: config.ratePerMinute ~/ 2 < 1 ? 1 : config.ratePerMinute ~/ 2),
     );
     final admin = await AdminServer.start(
       relay: relay,
@@ -196,6 +205,9 @@ Future<int> runCli(List<String> arguments,
     ..addOption('backup-hours',
         help: 'Abstand der Sicherungen in Stunden, 0 schaltet sie ab',
         defaultsTo: _env('EVERSYNC_BACKUP_HOURS', '24'))
+    ..addOption('rate-per-minute',
+        help: 'Anfragen je Gerät und Minute',
+        defaultsTo: _env('EVERSYNC_RATE_PER_MINUTE', '600'))
     ..addOption('backup-keep',
         help: 'Wie viele Sicherungen bleiben',
         defaultsTo: _env('EVERSYNC_BACKUP_KEEP', '7'))
@@ -244,6 +256,7 @@ Future<int> runCli(List<String> arguments,
   final drift = int.tryParse(args.option('max-drift-minutes')!);
   final backupHours = int.tryParse(args.option('backup-hours')!);
   final backupKeep = int.tryParse(args.option('backup-keep')!);
+  final rate = int.tryParse(args.option('rate-per-minute')!);
   if (port == null ||
       adminPort == null ||
       drift == null ||
@@ -251,9 +264,11 @@ Future<int> runCli(List<String> arguments,
       backupHours == null ||
       backupHours < 0 ||
       backupKeep == null ||
-      backupKeep < 1) {
+      backupKeep < 1 ||
+      rate == null ||
+      rate < 1) {
     out('Ungültige Zahl bei --port, --admin-port, --max-drift-minutes, '
-        '--backup-hours oder --backup-keep.');
+        '--backup-hours, --backup-keep oder --rate-per-minute.');
     return 64;
   }
   final addresses = [
@@ -275,6 +290,7 @@ Future<int> runCli(List<String> arguments,
       backupDir: backupDir,
       backupInterval: backupHours == 0 ? null : Duration(hours: backupHours),
       backupKeep: backupKeep,
+      ratePerMinute: rate,
     ),
     log: out,
   );

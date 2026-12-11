@@ -137,6 +137,7 @@ eversync-server restore <Sicherungsverzeichnis> [--data DIR]
 | `--backup-dir` | `EVERSYNC_BACKUP_DIR` | `<data>/backups` |
 | `--backup-hours` | `EVERSYNC_BACKUP_HOURS` | `24` (`0` schaltet ab) |
 | `--backup-keep` | `EVERSYNC_BACKUP_KEEP` | `7` |
+| `--rate-per-minute` | `EVERSYNC_RATE_PER_MINUTE` | `600` Anfragen je Gerät (Spitzen bis zur Hälfte sofort) |
 
 `--address` braucht man nur, wenn die automatisch erkannten Adressen nicht
 stimmen (z. B. ohne Host-Netz im Container oder hinter einer
@@ -148,6 +149,22 @@ Passwort vergessen:
 docker exec eversync-server eversync-server reset-admin-password
 docker restart eversync-server
 ```
+
+## Begrenzung der Anfragen
+
+Das Relay begrenzt Anfragen nach dem Token-Bucket-Verfahren, mit monotoner
+Uhr (eine verstellte Wanduhr ändert nichts):
+
+- **je Gerät** (angemeldet): `--rate-per-minute`, Standard 600 je Minute,
+  Spitzen bis 300 sofort. Das reicht auch für Blobs (ein Block je Anfrage).
+- **Anmeldung und Kopplung je IP-Adresse** (`/v1/challenge`,
+  `/v1/session`, `/v1/pair`, Anfragen mit ungültigem Token): 30 je Minute,
+  Spitzen bis 20.
+
+Darüber antwortet das Relay mit `429` und `Retry-After`. Die Geräte werten
+das wie jeden anderen Fehler: Die Runde scheitert, die Outbox bleibt, der
+Planer versucht es mit wachsender Pause erneut. Im Log steht höchstens eine
+Meldung je Gerät oder Adresse und Minute.
 
 ## Daten und Sicherung
 
@@ -255,6 +272,8 @@ dart test
   mit dem ausgegebenen Code, Code nur einmal gültig, Rechte und Aufräumen
   des Steuer-Sockets, liegen gebliebener Socket, ohne Server, Terminal-QR
   enthält genau die Module des QR-Codes
+- `test/rate_limit_test.dart`: Token-Bucket, Anmeldung je IP, falsche
+  Tokens, Sync je Gerät gebremst ohne Verlust, Option
 - `test/backup_test.dart`: Sicherung vollständig und nur für den Besitzer
   lesbar, Aufräumen, Zeitplan, Fehler nur im Log (auch bei unlesbarem
   Ziel), vor- und nachgehende Uhr; Ende zu Ende mit echten
