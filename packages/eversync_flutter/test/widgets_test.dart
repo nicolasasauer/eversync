@@ -172,6 +172,15 @@ void main() {
     }
 
     Future<void> close(WidgetTester tester) async {
+      // Eine von der Oberfläche ausgelöste Runde (z. B. nach dem Entfernen)
+      // läuft in der Testzeit: erst zu Ende pumpen, dann schließen. Sonst
+      // wartet close() auf eine Runde, die niemand mehr weiterführt.
+      for (var i = 0; i < 200 && sync.scheduler.isRunning; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
       await tester.pumpWidget(const SizedBox());
       await tester.runAsync(() async {
         await sync.close();
