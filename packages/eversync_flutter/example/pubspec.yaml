@@ -1,0 +1,25 @@
+name: eversync_example
+description: >-
+  Beispiel für eversync_flutter: Notizen, die zwischen Geräten und einem
+  Relay synchronisieren.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.10.0
+  flutter: '>=3.38.0'
+
+dependencies:
+  eversync_flutter:
+    path: ../
+  flutter:
+    sdk: flutter
+  url_launcher: ^6.3.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  lints: '>=4.0.0 <7.0.0'
+
+flutter:
+  uses-material-design: true

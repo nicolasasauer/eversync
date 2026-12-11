@@ -34,6 +34,9 @@ PoweredByEverSync(onOpenLink: (uri) => launchUrl(uri));
 await sync.close();
 ```
 
+Ein vollständiges Beispiel (Notizen, Geräteseite, Info-Seite) liegt in
+[`example/`](example).
+
 ## Was `EverSync.open` macht
 
 - **Verzeichnis:** `<Application Support>/eversync/<app>` mit `eversync.db`
