@@ -355,9 +355,12 @@ void main() {
         store: c.store,
         wallClock: c.clock.call,
       );
-      expect(await upgraded.get('goals', 'g1'), isNull);
-      await upgraded.rebuild();
+      // Neue Schemaversion: Replica.open baut selbst neu auf (seit
+      // Schritt 12, docs/PLAN.md); ein weiteres rebuild() ändert nichts.
       expect((await upgraded.get('goals', 'g1'))!.values, {'title': 'Klausur'});
+      final before = await upgraded.snapshot();
+      await upgraded.rebuild();
+      expect(await upgraded.snapshot(), before);
     });
 
     test('unbekannte Operation lässt den Zustand unverändert', () async {

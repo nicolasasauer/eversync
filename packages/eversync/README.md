@@ -43,6 +43,32 @@ final scheduler = SyncScheduler(replica: phone, jobs: [SyncScheduler.client(sync
 phone.updates.where((u) => u.affects('sessions')).listen((_) => reload());
 ```
 
+## Schema ändern (neue App-Version)
+
+Geräte mit alter und neuer App-Version synchronisieren miteinander. Was eine
+ältere Version nicht kennt, bewahrt sie auf und reicht es weiter. Regeln:
+
+- **`version` bei jeder Änderung am Schema erhöhen.** `Replica.open` merkt
+  sich die Version und baut bei jedem Wechsel (Update **und** Downgrade) den
+  Zustand aus dem Protokoll neu auf. So wird sichtbar, was die vorige Version
+  nur aufbewahrt hat; ein `rebuild()` von Hand ist nicht nötig.
+  `ReplicaProjection` ersetzt dann auch das Ziel (z. B. die Drift-Tabellen).
+- **Feld hinzufügen:** jederzeit. Ältere Geräte übernehmen und
+  synchronisieren den Wert, auch wenn sie ihn nicht anzeigen.
+- **Sammlung hinzufügen:** jederzeit. Ältere Geräte halten sie nur im
+  Protokoll; nach dem Update ist sie da.
+- **Feld nicht entfernen, nur nicht mehr schreiben.** Aus dem Schema
+  gestrichene Felder können lokal nicht mehr geschrieben werden;
+  empfangene Werte bleiben im Protokoll.
+- **Nicht umbenennen, nicht den Typ ändern:** stattdessen ein neues Feld.
+  Die App liest `neu ?? alt` und schreibt nur noch `neu`. Wer den Bestand
+  umziehen will, setzt `neu` für alle Datensätze einmal; laufen dabei
+  mehrere Geräte, ergibt das denselben Wert und konvergiert.
+- **Sammlung umbenennen:** wie ein Feld, mit neuer Sammlung und einmaliger
+  Übernahme (`importRecords` mit dem bisherigen Zeitpunkt der letzten
+  Änderung).
+- `schema` in jeder Änderung hält fest, mit welcher Version sie entstand.
+
 ## In der App erwähnen
 
 Jede App mit eversync zeigt `poweredByEverSync` („Powered by EverSync“) auf der Info-Seite und bei den Sync-Einstellungen, möglichst als Link auf `everSyncUrl`.
@@ -61,6 +87,7 @@ EVERSYNC_PROPERTY_SEED=123 dart test test/sync_property_test.dart
 - `test/sync_property_test.dart`: zufällige Sync-Runden mit Relay und Mesh, mit Fehlern, verstellten Uhren und Quarantäne-Entscheidungen gegen ein Referenzmodell
 - `test/import_test.dart`: Import vorhandener Daten (idempotent, Zukunft begrenzt, Fehler vor jedem Schreiben, zwei Geräte mit denselben alten Daten)
 - `test/projection_test.dart`: Abbildung in eine fremde Datenbank, Fehler des Ziels, Absturz zwischen Ziel und Cursor, Schemawechsel und `rebuild`, eigenschaftsbasiert mit Fehlern und Neustarts
+- `test/migration_test.dart`: neue Sammlung nach dem Update sichtbar, Downgrade und wieder hoch, neues Feld über ein älteres Gerät, kein Neuaufbau bei gleicher Version
 - `test/peer_test.dart`: Geräte als Gegenstelle, Weiterreichen, gemischt mit dem Relay, Fehlerinjektion im Mesh
 - `test/http_test.dart`: dasselbe Protokoll über echtes HTTP (Loopback)
 - `test/relay_test.dart`: Relay-Stapel ganz oder gar nicht, Duplikate im Stapel, `onAccepted`, Pull über fremde Namensräume
