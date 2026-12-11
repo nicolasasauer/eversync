@@ -14,7 +14,8 @@ dependencies:
   eversync:
     path: ../eversync
   # 3.x verlangt Dart >= 3.10; bis die Mindestversion steigt, bleibt es bei 2.x.
-  sqlite3: ^2.6.0
+  # 2.x (Dart 3.5) und 3.x (Dart >= 3.10, SQLite über Build-Hooks).
+  sqlite3: ">=2.6.0 <4.0.0"
 
 dev_dependencies:
   lints: '>=4.0.0 <7.0.0'
