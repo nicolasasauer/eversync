@@ -95,6 +95,7 @@ final class DeviceMesh {
     Duration peerFallbackTtl = const Duration(minutes: 10),
     Duration silentPeerProbe = const Duration(minutes: 30),
     bool Function(String fingerprint)? canReach,
+    BlobStore? blobs,
   }) async {
     late final DeviceMesh mesh;
     final server = await DeviceServer.start(
@@ -107,6 +108,7 @@ final class DeviceMesh {
       random: random,
       onFallbackPeer: (fp) => mesh._fallbackSeen[fp] = mesh._now(),
       onPoke: (fp) => mesh._handlePoke(fp),
+      blobs: blobs,
     );
     mesh = DeviceMesh._(
       replica,
@@ -119,7 +121,7 @@ final class DeviceMesh {
       peerFallbackTtl,
       silentPeerProbe,
       canReach,
-    );
+    ).._blobs = blobs;
     await mesh._publishSelf();
     return mesh;
   }
@@ -127,6 +129,65 @@ final class DeviceMesh {
   final Replica replica;
   final DeviceIdentity identity;
   final String name;
+
+  BlobStore? _blobs;
+
+  /// Lokaler Blob-Speicher (`null`: ohne Blobs).
+  BlobStore? get blobs => _blobs;
+
+  /// Blobs mit dem gekoppelten Gerät oder Relay [fingerprint] austauschen
+  /// (über dieselbe angemeldete TLS-Verbindung wie der Sync). `null` ohne
+  /// lokalen Blob-Speicher. Geräte liefern nur aus; hochgeladen wird zum
+  /// Relay ([uploadBlobsToRelay]).
+  BlobTransfer? blobTransfer(String fingerprint) {
+    final local = _blobs;
+    if (local == null) return null;
+    _client(fingerprint);
+    final transport = _clients[fingerprint]!.$2;
+    return BlobTransfer(local: local, remote: BlobClient(transport.request));
+  }
+
+  /// Lädt alle Blobs, auf die der aktuelle Zustand verweist und die hier
+  /// liegen, zum Relay hoch (nicht zu anderen Geräten). Was das Relay schon
+  /// bestätigt hat, merkt sich das Gerät und fragt nicht erneut. Gibt die
+  /// Zahl der hochgeladenen Blobs zurück; ohne Relay oder ohne
+  /// Blob-Speicher 0. Fehler einzelner Blobs brechen ab (nächste Runde
+  /// setzt fort).
+  Future<int> uploadBlobsToRelay() async {
+    final local = _blobs;
+    if (local == null) return 0;
+    final relay = activeRelayOf(await peers());
+    if (relay == null) return 0;
+    final transfer = blobTransfer(relay.fingerprint)!;
+    var uploaded = 0;
+    for (final ref in await referencedBlobs()) {
+      final key = 'blob:uploaded:${relay.fingerprint}:${ref.hash}';
+      if (!ref.isLoadable || await replica.meta(key) != null) continue;
+      if (!await local.has(ref.hash)) continue;
+      await transfer.upload(ref);
+      await replica.setMeta(key, '1');
+      uploaded++;
+    }
+    return uploaded;
+  }
+
+  /// Alle Blob-Verweise im aktuellen Zustand der App (ohne Duplikate).
+  Future<List<BlobRef>> referencedBlobs() async {
+    final found = <String, BlobRef>{};
+    for (final MapEntry(key: name, value: def)
+        in replica.schema.collections.entries) {
+      final states = def.kind == CollectionKind.records
+          ? await replica.list(name)
+          : await replica.entries(name);
+      for (final s in states) {
+        for (final ref in blobRefsIn(s.values)) {
+          found.putIfAbsent(ref.hash, () => ref);
+        }
+      }
+    }
+    return found.values.toList();
+  }
+
   final Future<List<String>> Function(int port) _addresses;
   final DeviceServer server;
   final int Function() _now;

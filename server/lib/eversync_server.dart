@@ -16,6 +16,7 @@ export 'src/backup.dart'
         pruneBackups,
         restoreBackup,
         writeBackup;
+export 'src/blobs.dart' show RelayBlobs;
 export 'src/cli.dart' show RunningServer, ServerConfig, runCli, startServer;
 export 'src/membership.dart'
     show RelayMembership, isValidNamespace, maxNamespaceLength;
