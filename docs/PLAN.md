@@ -31,8 +31,8 @@ Jeder Schritt ist ein eigener kleiner PR auf `main` (oder gestapelt), mit Tests 
 |---|---|---|---|---|
 | 0 | PR #15 abschließen (Review, Fehler behoben, Netzwechsel) | – | erledigt (gemergt) | – |
 | 1 | **Protokoll v1 festschreiben:** `docs/PROTOKOLL.md` (Change, Endpunkte, Fehlercodes, Fähigkeiten, Kompatibilitätsregeln, reserviertes `enc`), Goldendateien für `Change`, `hello`, Push/Pull-Antworten, Test „unbekannte Felder bleiben erhalten“ über alle Wege; A3 dokumentieren | – (PR #16) | 0,4–0,7 Mio. | 7–12 % |
-| 2 | **Kopplung prüfen und abrunden** (PR folgt): bestehenden Ablauf testen (Ablauf der Gültigkeit, Wiederverwendung, Fehlversuche begrenzt, falscher Fingerabdruck), `eversync-server invite` gibt QR-Code und Code im Terminal aus, optionales Paket `eversync_flutter_scanner` (Kamera auf Android/iOS/macOS) für `EverSyncDevicesPage` | – | 0,6–1,2 Mio. | 10–20 % |
-| 3 | **Drift-Anbindung** (eigene `eversync.db` neben Drift, siehe 3.5): Abbildung Sammlung ↔ Tabelle, Rückschreiben nach Drift über `Replica.updates` mit eigenem Cursor (idempotent, jederzeit neu aufbaubar), Übernahme vorhandener Zeilen (mit `updatedAt` als HLC, wie im Konzept für focus-flow vorgesehen) | – | 1–1,8 Mio. | 17–30 % |
+| 2 | **Kopplung prüfen und abrunden** (PR #17, gemergt): bestehenden Ablauf testen (Ablauf der Gültigkeit, Wiederverwendung, Fehlversuche begrenzt, falscher Fingerabdruck), `eversync-server invite` gibt QR-Code und Code im Terminal aus, optionales Paket `eversync_flutter_scanner` (Kamera auf Android/iOS/macOS) für `EverSyncDevicesPage` | – | 0,6–1,2 Mio. | 10–20 % |
+| 3 | **Drift-Anbindung** (Kern PR #18 gemergt, `eversync_drift` PR #19) (eigene `eversync.db` neben Drift, siehe 3.5): Abbildung Sammlung ↔ Tabelle, Rückschreiben nach Drift über `Replica.updates` mit eigenem Cursor (idempotent, jederzeit neu aufbaubar), Übernahme vorhandener Zeilen (mit `updatedAt` als HLC, wie im Konzept für focus-flow vorgesehen) | – | 1–1,8 Mio. | 17–30 % |
 | 4 | **Blobs, Teil 1 – Kern und Speicher:** Verweis in der Änderung (SHA-256, Größe, Typ), lokaler Blob-Speicher mit Blöcken und Hash je Block, temporäre Datei → prüfen → atomar umbenennen, Duplikate einmal speichern | – | 0,8–1,3 Mio. | 13–22 % |
 | 5 | **Blobs, Teil 2 – Übertragung:** `PUT/GET /v1/blobs/<sha256>` in Blöcken, fortsetzbar, Prüfung je Block, gleichzeitiger Upload desselben Blobs, Relay und Gerät, Kontingent am Relay | 4 | 1–1,5 Mio. | 17–25 % |
 | 6 | **Blobs, Teil 3 – Richtlinien und Aufräumen:** Abruf bei Bedarf, Vorschau als kleiner Blob, Richtlinie je Sammlung/Gerät (nur WLAN, nur Vorschau, Größenlimit), Speicherbereinigung nicht mehr referenzierter Blobs mit Wartefrist | 5 | 0,7–1,2 Mio. | 12–20 % |
@@ -40,6 +40,7 @@ Jeder Schritt ist ein eigener kleiner PR auf `main` (oder gestapelt), mit Tests 
 | ~~8~~ | ~~Hintergrund-Sync~~ – nach 1.0 (A5) | | | |
 | 9 | **Schlüssel und Systemsicherung:** Geräteschlüssel in den sicheren Speicher (`flutter_secure_storage` o. ä., mit Umzug vorhandener `identity.json`), eversync-Dateien von Android Auto Backup und iCloud ausschließen (A1, A2) | – | 0,4–0,9 Mio. | 7–15 % |
 | ~~10~~ | ~~`restore` und Geräteliste beheben~~ – nach 1.0 (A3); dokumentiert in Schritt 1 | | | |
+| 3c | **`sqlite3` 3.x zulassen:** `eversync_sqlite` (und `eversync_flutter`) auch mit `sqlite3` 3.x, damit Apps auf aktuellem Dart neuere Drift-Versionen nutzen können; CI mit beiden Hauptversionen | – | 0,3–0,6 Mio. | 5–10 % |
 | 11 | **Relay härten:** Rate-Limit je Gerät, Größen- und Platzgrenzen, Kontingente je Namensraum | – | 0,4–0,8 Mio. | 7–13 % |
 | 12 | **Migrationen der App-Schemata:** Regeln und Tests für `SyncSchema.version` (neue Felder, umbenannte Sammlungen, ältere Geräte im Verbund) | 1 | 0,4–0,8 Mio. | 7–13 % |
 | 13 | **Beispiel-App** (`packages/eversync_flutter/example`) und `docs/INTEGRATION.md` am Beispiel focus-flow (Drift, Übernahme vorhandener Daten, Kopplung, „Powered by EverSync“) | 2, 3 | 0,6–1 Mio. | 10–17 % |
@@ -74,7 +75,7 @@ Zwei Wege:
 - **B: `Store` auf Drift**, eversync-Tabellen in derselben Datenbank, eine Transaktion für beides. Strenger, aber mehr Arbeit, und eversync hinge an der Drift-Version der App.
 
 ### 3.6 Lizenz und Veröffentlichung
-**Entschieden:** MIT bleibt, das Repo bleibt vorerst privat. Das Repo trägt bereits die MIT-Lizenz, laut `CLAUDE.md` soll es später öffentlich werden. Vorher die Historie prüfen: Der Merge-Commit `a88e128` (PR #14, über die GitHub-Oberfläche) trägt als Autor eine persönliche Adresse statt der noreply-Adresse. Abhilfe: in den GitHub-Einstellungen „Keep my email addresses private“ setzen; bereits vorhandene Commits blieben ohne Umschreiben der Historie sichtbar.
+**Entschieden:** MIT bleibt. Seit 11.12.2026 ist das Repo öffentlich; Apps beziehen die Pakete über die Git-URL ohne Token (`docs/INTEGRATION.md`, Abschnitt 2). Früherer Stand: vorerst privat. Das Repo trägt bereits die MIT-Lizenz, laut `CLAUDE.md` soll es später öffentlich werden. Vorher die Historie prüfen: Der Merge-Commit `a88e128` (PR #14, über die GitHub-Oberfläche) trägt als Autor eine persönliche Adresse statt der noreply-Adresse. Abhilfe: in den GitHub-Einstellungen „Keep my email addresses private“ setzen; bereits vorhandene Commits blieben ohne Umschreiben der Historie sichtbar.
 
 ### Weitere Punkte
 

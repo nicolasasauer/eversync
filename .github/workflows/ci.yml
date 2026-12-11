@@ -72,6 +72,27 @@ jobs:
         env:
           EVERSYNC_PROPERTY_RUNS: '300'
 
+  eversync_drift:
+    name: packages/eversync_drift (Dart ${{ matrix.sdk }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: ['3.5.0', stable]
+    defaults:
+      run:
+        working-directory: packages/eversync_drift
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: ${{ matrix.sdk }}
+      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-0
+      - run: dart pub get
+      - run: dart format --output=none --set-exit-if-changed .
+      - run: dart analyze --fatal-infos
+      - run: dart test
+
   eversync_device:
     name: packages/eversync_device (Dart ${{ matrix.sdk }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -124,8 +145,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 3.24 entspricht Dart 3.5 (Mindestversion), dazu die aktuelle.
-        flutter: ['3.24.5', stable]
+        # Mindestversion 3.38 (Dart 3.10, sqlite3 3.x), dazu die aktuelle.
+        flutter: ['3.38.2', stable]
     defaults:
       run:
         working-directory: packages/eversync_flutter
@@ -135,7 +156,7 @@ jobs:
         with:
           flutter-version: ${{ matrix.flutter != 'stable' && matrix.flutter || '' }}
           channel: stable
-      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-0
+      # SQLite kommt mit sqlite3 3.x über Build-Hooks, kein Systempaket nötig.
       - run: flutter pub get
       - run: dart format --output=none --set-exit-if-changed .
       - run: flutter analyze --fatal-infos
@@ -147,7 +168,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        flutter: ['3.24.5', stable]
+        flutter: ['3.38.2', stable]
     defaults:
       run:
         working-directory: packages/eversync_flutter_scanner

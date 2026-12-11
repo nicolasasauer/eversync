@@ -1,6 +1,6 @@
 import 'package:eversync_device/eversync_device.dart';
 // Ab Flutter 3.47 heißt das Paket `material_ui`; das gibt es unter der
-// Mindestversion 3.24 nicht. Umstellen, wenn die Mindestversion steigt.
+// Mindestversion 3.38 nicht. Umstellen, wenn die Mindestversion steigt.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
@@ -21,8 +21,11 @@ SyncStatusText describeSyncState(EverSyncState state, {required int now}) {
   final last = state.lastSyncAt;
   final since = last == null ? null : 'Zuletzt ${_ago(now - last)}';
   if (state.devices.isEmpty) {
-    return const SyncStatusText(Icons.phone_android, 'Nur auf diesem Gerät',
-        'Noch kein Gerät und kein Relay verbunden');
+    return const SyncStatusText(
+      Icons.phone_android,
+      'Nur auf diesem Gerät',
+      'Noch kein Gerät und kein Relay verbunden',
+    );
   }
   if (state.running) {
     return SyncStatusText(Icons.sync, 'Wird synchronisiert …', since);
@@ -33,7 +36,10 @@ SyncStatusText describeSyncState(EverSyncState state, {required int now}) {
   }
   if (!run.ok) {
     return SyncStatusText(
-        Icons.cloud_off, 'Offline', since ?? 'Keine Gegenstelle erreichbar');
+      Icons.cloud_off,
+      'Offline',
+      since ?? 'Keine Gegenstelle erreichbar',
+    );
   }
   final route = switch (state.route) {
     MeshRoute.relay => 'über ${state.relay?.name ?? 'das Relay'}',
@@ -42,8 +48,11 @@ SyncStatusText describeSyncState(EverSyncState state, {required int now}) {
   };
   final title = route == null ? 'Synchronisiert' : 'Synchronisiert $route';
   final partial = run.partial ? 'Nicht alle Geräte erreicht' : null;
-  return SyncStatusText(run.partial ? Icons.cloud_queue : Icons.cloud_done,
-      title, [partial, since].whereType<String>().join(' · '));
+  return SyncStatusText(
+    run.partial ? Icons.cloud_queue : Icons.cloud_done,
+    title,
+    [partial, since].whereType<String>().join(' · '),
+  );
 }
 
 String _ago(int ms) {
@@ -65,24 +74,27 @@ class EverSyncStatusTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder(
-        valueListenable: sync.state,
-        builder: (context, state, _) {
-          final text = describeSyncState(state,
-              now: DateTime.now().millisecondsSinceEpoch);
-          return ListTile(
-            leading: Icon(text.icon),
-            title: Text(text.title),
-            subtitle: text.subtitle == null || text.subtitle!.isEmpty
-                ? null
-                : Text(text.subtitle!),
-            onTap: onTap,
-            trailing: IconButton(
-              tooltip: 'Jetzt synchronisieren',
-              icon: const Icon(Icons.refresh),
-              onPressed:
-                  state.devices.isEmpty || state.running ? null : sync.syncNow,
-            ),
-          );
-        },
+    valueListenable: sync.state,
+    builder: (context, state, _) {
+      final text = describeSyncState(
+        state,
+        now: DateTime.now().millisecondsSinceEpoch,
       );
+      return ListTile(
+        leading: Icon(text.icon),
+        title: Text(text.title),
+        subtitle: text.subtitle == null || text.subtitle!.isEmpty
+            ? null
+            : Text(text.subtitle!),
+        onTap: onTap,
+        trailing: IconButton(
+          tooltip: 'Jetzt synchronisieren',
+          icon: const Icon(Icons.refresh),
+          onPressed: state.devices.isEmpty || state.running
+              ? null
+              : sync.syncNow,
+        ),
+      );
+    },
+  );
 }

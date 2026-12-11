@@ -11,6 +11,7 @@ import 'admin_password.dart';
 import 'backup.dart';
 import 'blobs.dart';
 import 'control.dart';
+import 'rate_limit.dart';
 import 'relay_server.dart';
 
 /// Ein laufendes `eversync-server`: Relay und Weboberfläche.
@@ -57,11 +58,16 @@ final class ServerConfig {
     this.backupDir,
     this.backupInterval = const Duration(hours: 24),
     this.backupKeep = 7,
+    this.ratePerMinute = 600,
     this.blobDir,
     this.blobMaxBytes = 1024 * 1024 * 1024,
     this.blobQuotaBytes = 10 * 1024 * 1024 * 1024,
     this.backupBlobs = false,
   });
+
+  /// Anfragen je Gerät und Minute (Spitzen bis zur Hälfte sofort). Die
+  /// Anmeldung ist zusätzlich je IP-Adresse begrenzt (30 je Minute).
+  final int ratePerMinute;
 
   /// Verzeichnis für `relay.db`, `identity.json` und `admin.json`.
   final String dataDir;
@@ -155,6 +161,9 @@ Future<RunningServer> _start(ServerConfig config, Directory dir, DataLock lock,
           : (_) async => List.of(config.addresses),
       maxDrift: config.maxDrift,
       log: out,
+      deviceLimit: RateLimiter(
+          perMinute: config.ratePerMinute,
+          burst: config.ratePerMinute ~/ 2 < 1 ? 1 : config.ratePerMinute ~/ 2),
       blobsFor: blobs.backendFor,
     );
     final admin = await AdminServer.start(
@@ -242,6 +251,9 @@ Future<int> runCli(List<String> arguments,
     ..addOption('backup-hours',
         help: 'Abstand der Sicherungen in Stunden, 0 schaltet sie ab',
         defaultsTo: _env('EVERSYNC_BACKUP_HOURS', '24'))
+    ..addOption('rate-per-minute',
+        help: 'Anfragen je Gerät und Minute',
+        defaultsTo: _env('EVERSYNC_RATE_PER_MINUTE', '600'))
     ..addOption('blob-dir',
         help: 'Verzeichnis der Blobs (Standard: <data>/blobs)',
         defaultsTo: Platform.environment['EVERSYNC_BLOB_DIR'])
@@ -306,6 +318,7 @@ Future<int> runCli(List<String> arguments,
   final drift = int.tryParse(args.option('max-drift-minutes')!);
   final backupHours = int.tryParse(args.option('backup-hours')!);
   final backupKeep = int.tryParse(args.option('backup-keep')!);
+  final rate = int.tryParse(args.option('rate-per-minute')!);
   final blobMaxMb = int.tryParse(args.option('blob-max-mb')!);
   final blobQuotaMb = int.tryParse(args.option('blob-quota-mb')!);
   if (port == null ||
@@ -316,12 +329,15 @@ Future<int> runCli(List<String> arguments,
       backupHours < 0 ||
       backupKeep == null ||
       backupKeep < 1 ||
+      rate == null ||
+      rate < 1 ||
       blobMaxMb == null ||
       blobMaxMb < 0 ||
       blobQuotaMb == null ||
       blobQuotaMb < 0) {
     out('Ungültige Zahl bei --port, --admin-port, --max-drift-minutes, '
-        '--backup-hours, --backup-keep, --blob-max-mb oder --blob-quota-mb.');
+        '--backup-hours, --backup-keep, --rate-per-minute, --blob-max-mb '
+        'oder --blob-quota-mb.');
     return 64;
   }
   final addresses = [
@@ -343,6 +359,7 @@ Future<int> runCli(List<String> arguments,
       backupDir: backupDir,
       backupInterval: backupHours == 0 ? null : Duration(hours: backupHours),
       backupKeep: backupKeep,
+      ratePerMinute: rate,
       blobDir: args.option('blob-dir'),
       blobMaxBytes: blobMaxMb == 0 ? null : blobMaxMb * 1024 * 1024,
       blobQuotaBytes: blobQuotaMb == 0 ? null : blobQuotaMb * 1024 * 1024,

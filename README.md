@@ -15,10 +15,26 @@ Robuste, offline-first Synchronisierung für eigene Flutter/Dart-Apps – über 
 |---|---|---|
 | [`packages/eversync`](packages/eversync) | Kern (reines Dart, ohne Netzwerkzwang): Datenmodell, HLC, Zusammenführung, Quarantäne, Protokoll, Relay-Logik, Sync-Client, Geräte als Gegenstelle, Sync-Planer, Änderungs-Stream | Meilensteine 1–2 |
 | [`packages/eversync_sqlite`](packages/eversync_sqlite) | dauerhafter Speicher auf SQLite (Android, iOS, Windows, macOS, Linux, Server) | Meilenstein 3 |
+| [`packages/eversync_drift`](packages/eversync_drift) | bestehende Drift-Datenbank einer App anbinden: Import vorhandener Daten, Rückschreiben in die Tabellen (`DriftProjectionTarget`) | umgesetzt |
 | [`packages/eversync_device`](packages/eversync_device) | Server auf dem Gerät, Kopplung per QR-Code/Code, synchronisierte Geräteliste | umgesetzt |
 | [`packages/eversync_flutter`](packages/eversync_flutter) | `EverSync.open` für Apps (SQLite, Identität, Server, Planer), Lebenszyklus, Status- und Geräteseite, „Powered by EverSync“ | Grundlage umgesetzt; Hintergrund-Sync und Gerätesuche im WLAN geplant |
 | [`packages/eversync_flutter_scanner`](packages/eversync_flutter_scanner) | optionaler Kamera-Scanner für die Kopplung (`scanEverSyncQrCode`) | umgesetzt |
 | [`server/`](server) | Relay auf dem Pi (`eversync-server`): gekoppelt wie ein Gerät, Weboberfläche mit Admin-Passwort, SQLite, laufende Sicherung, Docker-Image für arm64/amd64 | Meilenstein 4 |
+
+## Einbinden
+
+eversync ist öffentlich; Apps binden die Pakete als Git-Abhängigkeit ein, ohne Token:
+
+```yaml
+dependencies:
+  eversync_flutter:   # Flutter-Apps (Flutter ≥ 3.38); bringt eversync und eversync_device mit
+    git:
+      url: https://github.com/nicolasasauer/eversync
+      ref: <Commit oder Tag>
+      path: packages/eversync_flutter
+```
+
+Reine Dart-Programme nehmen `packages/eversync` (und je nach Bedarf `eversync_sqlite`, `eversync_device`) auf dieselbe Weise. Schritt für Schritt für eine bestehende App: [docs/INTEGRATION.md](docs/INTEGRATION.md).
 
 ## Schnellstart
 

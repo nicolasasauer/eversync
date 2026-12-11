@@ -37,9 +37,9 @@ await sync.close();
 ## Was `EverSync.open` macht
 
 - **Verzeichnis:** `<Application Support>/eversync/<app>` mit `eversync.db`
-  (SQLite, `SqliteStore`) und `identity.json` (Schlüssel des Geräts). Auf
-  Desktop-Systemen ist die Datei nur für den Besitzer lesbar (0600), auf
-  Android und iOS liegt sie im privaten App-Verzeichnis.
+  (SQLite, `SqliteStore`). Der Schlüssel des Geräts liegt im sicheren
+  Speicher des Systems, unter Linux als `identity.json` (0600); siehe
+  „Geräteschlüssel und Datensicherung des Systems“.
 - **Gerätekennung** für die HLC aus dem Fingerabdruck abgeleitet
   (`deviceIdFor`), bleibt also mit der Identität gleich.
 - **Server auf dem Gerät** mit festem Port: Beim ersten Start wählt das
@@ -104,26 +104,39 @@ Future<String?> scanWithCamera(BuildContext context) =>
 
 ## Plattformen
 
-- **Android, iOS:** SQLite kommt über `sqlite3_flutter_libs` mit. Android
-  braucht die Berechtigung `INTERNET` (in Release-Builds nicht automatisch
+**Mindestversion: Flutter 3.38 (Dart 3.10).** Grund: `sqlite3` 3.x, das
+SQLite über Build-Hooks auf allen Plattformen selbst mitbringt
+(entschieden 11.12.2026). Die reinen Dart-Pakete (`eversync`,
+`eversync_device`, `eversync_sqlite`) laufen weiter ab Dart 3.5.
+
+- **Alle Plattformen:** SQLite kommt mit `sqlite3` 3.x; weder
+  `sqlite3_flutter_libs` noch ein System-SQLite ist nötig. Apps, die selbst
+  `sqlite3` 3.x nutzen (z. B. über `sqflite_common_ffi` oder aktuelles Drift),
+  teilen sich dieselbe Version.
+- **Android:** Berechtigung `INTERNET` (in Release-Builds nicht automatisch
   gesetzt).
 - **macOS:** In den Entitlements `com.apple.security.network.server` und
   `com.apple.security.network.client`.
-- **Windows, Linux:** SQLite über `sqlite3_flutter_libs`; unter Linux
-  notfalls das des Systems (`libsqlite3-0` genügt, `useSystemSqliteOnLinux`).
+### Geräteschlüssel und Datensicherung des Systems
 
-### Achtung: Datensicherung des Systems
+Der private Schlüssel des Geräts liegt im **sicheren Speicher des Systems**
+(entschieden 10.12.2026, `docs/PLAN.md` A1): Keychain auf iOS und macOS
+(nach dem ersten Entsperren, **nur dieses Gerät**, keine
+iCloud-Synchronisierung), Keystore auf Android, Anmeldeinformationen unter
+Windows. Unter Linux bleibt es bei `identity.json` (0600), weil dort kein
+Schlüsselbund-Dienst vorausgesetzt werden soll. Eine vorhandene
+`identity.json` zieht beim ersten Start in den sicheren Speicher um
+(schreiben, zurücklesen, dann löschen). Eigene Ablage: `identityVault`.
 
-Android (Auto Backup) und iOS (iCloud-Backup) sichern das Verzeichnis von
-`EverSync.open` standardmäßig mit. Wird so eine Sicherung auf ein **zweites**
-Gerät zurückgespielt, während das alte weiterläuft, gibt es zwei Geräte mit
-demselben Schlüssel, derselben Gerätekennung und derselben Speicher-Kennung.
-Für die anderen Geräte sind sie eins; deren Cursor passen dann nur zu einem
-der beiden, Änderungen des anderen können unbemerkt übersprungen werden.
-Bis das geklärt ist (siehe `docs/KONZEPT.md`, „Ablage des
-Geräteschlüssels“), in der App ausschließen, unter Android z. B. mit
-`android:dataExtractionRules`/`android:fullBackupContent` und einer Regel
-`<exclude domain="file" path="eversync/" />`.
+Folge für Android Auto Backup und iCloud-Backup (A2): Wird eine Sicherung auf
+ein anderes Gerät zurückgespielt, kommt der Schlüssel nicht mit. Das neue
+Gerät erzeugt eine **eigene** Identität und gilt für die anderen als neues
+Gerät; es wird einmal gekoppelt. `eversync.db` darf mitgesichert werden: Die
+Daten sind dann sofort da, und der Rest kommt beim nächsten Sync. Zwei Geräte
+mit demselben Schlüssel entstehen so nicht mehr.
+
+macOS: Für die Keychain braucht die App das Entitlement
+`keychain-access-groups` (siehe `flutter_secure_storage`).
 
 ## Noch nicht
 
@@ -141,6 +154,9 @@ flutter test
   Neustarts, belegter Port, Koppeln per QR-Code und Code mit echtem TLS auf
   Loopback, Zustand für die Oberfläche, zwei Relays, Lebenszyklus,
   Netzwechsel, Aufrufe nach `close`
+- `test/identity_vault_test.dart`: sicherer Speicher (Einstellungen „nur
+  dieses Gerät“), Umzug aus `identity.json`, unterbrochener Umzug,
+  verschlucktes Schreiben, neue Identität nach zurückgespielter Sicherung
 - `test/widgets_test.dart`: „Powered by EverSync“, Statustexte, QR-Code,
   Geräteseite (Geräte, übergangenes Relay, Einladung, Verbinden mit Fehlern,
   Entfernen)

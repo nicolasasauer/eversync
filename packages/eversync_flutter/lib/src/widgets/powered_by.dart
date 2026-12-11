@@ -1,6 +1,6 @@
 import 'package:eversync/eversync.dart';
 // Ab Flutter 3.47 heißt das Paket `material_ui`; das gibt es unter der
-// Mindestversion 3.24 nicht. Umstellen, wenn die Mindestversion steigt.
+// Mindestversion 3.38 nicht. Umstellen, wenn die Mindestversion steigt.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
@@ -28,7 +28,8 @@ class PoweredByEverSync extends StatelessWidget {
           ? base
           : base?.copyWith(
               color: theme.colorScheme.primary,
-              decoration: TextDecoration.underline),
+              decoration: TextDecoration.underline,
+            ),
     );
     if (open == null) return text;
     // Ohne InkWell, damit es auch ohne Material-Vorfahren funktioniert.

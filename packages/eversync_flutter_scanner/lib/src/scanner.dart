@@ -1,5 +1,5 @@
 // Ab Flutter 3.47 heißt das Paket `material_ui`; das gibt es unter der
-// Mindestversion 3.24 nicht. Umstellen, wenn die Mindestversion steigt.
+// Mindestversion 3.38 nicht. Umstellen, wenn die Mindestversion steigt.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:eversync_flutter/eversync_flutter.dart';
@@ -9,8 +9,10 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 /// zurück, `null` bei Abbruch. Passt als `scanQrCode` für
 /// [EverSyncDevicesPage] und [connectDevice].
 Future<String?> scanEverSyncQrCode(BuildContext context) =>
-    Navigator.push<String>(context,
-        MaterialPageRoute(builder: (_) => const EverSyncScannerPage()));
+    Navigator.push<String>(
+      context,
+      MaterialPageRoute(builder: (_) => const EverSyncScannerPage()),
+    );
 
 /// Der erste Wert, der eine gültige eversync-Einladung ist (wie
 /// `PairingTarget.fromUri` sie liest), sonst `null`.
@@ -37,7 +39,7 @@ class EverSyncScannerPage extends StatefulWidget {
   /// Nur für Tests: ersetzt die Kamera. Bekommt den Rückruf für erkannte
   /// Werte.
   final Widget Function(void Function(Iterable<String?> values) onValues)?
-      camera;
+  camera;
 
   @override
   State<EverSyncScannerPage> createState() => _EverSyncScannerPageState();
@@ -77,29 +79,30 @@ class _EverSyncScannerPageState extends State<EverSyncScannerPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('QR-Code scannen')),
-        body: Column(
-          children: [
-            Expanded(
-              child: widget.camera?.call(_onValues) ??
-                  MobileScanner(
-                    controller: _controller,
-                    onDetect: (capture) => _onValues(
-                        [for (final b in capture.barcodes) b.rawValue]),
-                  ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text(
-                _foreign
-                    ? 'Das ist kein eversync-QR-Code. Bitte den Code von '
-                        '„Gerät hinzufügen“ scannen.'
-                    : 'Den QR-Code von „Gerät hinzufügen“ auf dem anderen '
-                        'Gerät oder in der Weboberfläche des Relays scannen.',
-                textAlign: TextAlign.center,
+    appBar: AppBar(title: const Text('QR-Code scannen')),
+    body: Column(
+      children: [
+        Expanded(
+          child:
+              widget.camera?.call(_onValues) ??
+              MobileScanner(
+                controller: _controller,
+                onDetect: (capture) =>
+                    _onValues([for (final b in capture.barcodes) b.rawValue]),
               ),
-            ),
-          ],
         ),
-      );
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Text(
+            _foreign
+                ? 'Das ist kein eversync-QR-Code. Bitte den Code von '
+                      '„Gerät hinzufügen“ scannen.'
+                : 'Den QR-Code von „Gerät hinzufügen“ auf dem anderen '
+                      'Gerät oder in der Weboberfläche des Relays scannen.',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      ],
+    ),
+  );
 }
