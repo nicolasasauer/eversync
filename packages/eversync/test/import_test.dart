@@ -44,6 +44,30 @@ void main() {
     expect(await a.replica.changeCount(), 1);
   });
 
+  test(
+      'die importId gilt für die ganze Replica, nicht je Sammlung: '
+      'mehrere Sammlungen brauchen je eine eigene', () async {
+    final a = await Device.create('a');
+    final session = [
+      ImportedRecord(entity: 's1', fields: {'note': 'x'}, updatedAt: ago(hour)),
+    ];
+    final subject = [
+      ImportedRecord(entity: 'Mathe', fields: {'color': 1}, updatedAt: 1),
+    ];
+    // Dieselbe ID: die zweite Sammlung wird still übergangen.
+    expect(
+        await a.replica.importRecords('sessions', session, importId: 'v1'), 1);
+    expect(
+        await a.replica.importRecords('subjects', subject, importId: 'v1'), 0);
+    expect(await a.replica.get('subjects', 'Mathe'), isNull);
+    // Eigene ID je Sammlung: beide kommen an.
+    expect(
+        await a.replica
+            .importRecords('subjects', subject, importId: 'v1:subjects'),
+        1);
+    expect(await a.values('subjects', 'Mathe'), {'color': 1});
+  });
+
   test('ungültige Eingaben: Fehler vor jedem Schreiben', () async {
     final a = await Device.create('a');
     Future<int> run(List<ImportedRecord> r) =>

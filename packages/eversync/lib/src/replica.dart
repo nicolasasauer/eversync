@@ -312,6 +312,10 @@ final class Replica {
   /// - Alles in einer Transaktion zusammen mit der Marke [importId]: Ein
   ///   Abbruch hinterlässt nichts Halbes, ein zweiter Aufruf mit derselben
   ///   [importId] tut nichts und gibt 0 zurück.
+  /// - Die Marke gilt für die ganze Replica, **nicht je Sammlung**. Wer
+  ///   mehrere Sammlungen importiert, gibt jeder eine eigene [importId]
+  ///   (z. B. `'meine-app-v1:sessions'`); sonst übergeht schon der zweite
+  ///   Aufruf seine Sammlung still.
   /// - Spätere eigene Änderungen liegen immer nach den importierten.
   ///
   /// Wirft [ArgumentError] vor jedem Schreiben, wenn ein Feld nicht im
