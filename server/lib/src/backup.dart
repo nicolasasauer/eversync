@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+import 'package:eversync/eversync.dart' show isValidBlobHash;
 import 'package:eversync_sqlite/eversync_sqlite.dart';
 
 import 'admin_password.dart';
@@ -19,6 +21,7 @@ final class BackupConfig {
     required this.dir,
     this.interval = const Duration(hours: 24),
     this.keep = 7,
+    this.blobDir,
   });
 
   /// Zielverzeichnis. Liegt es auf demselben Datenträger wie die Daten,
@@ -31,6 +34,9 @@ final class BackupConfig {
 
   /// Wie viele Sicherungen bleiben (die neuesten).
   final int keep;
+
+  /// Blobs mitsichern (aus diesem Verzeichnis); `null`: ohne Blobs.
+  final String? blobDir;
 }
 
 /// Schreibt eine Sicherung von [store] und den Schlüsseldateien aus
@@ -45,6 +51,7 @@ Future<String> writeBackup({
   required String dataDir,
   required String backupDir,
   DateTime? now,
+  String? blobDir,
 }) async {
   final root = Directory(backupDir)..createSync(recursive: true);
   _restrict(root.path);
@@ -70,11 +77,80 @@ Future<String> writeBackup({
     }
     _restrictFile('${tmp.path}/$relayDbFile');
     SqliteRelayStore.verifyBackup('${tmp.path}/$relayDbFile');
+    if (blobDir != null) {
+      final previous = listBackups(root.path);
+      await _backupBlobs(
+        from: blobDir,
+        to: '${tmp.path}/$blobsDirName',
+        previous:
+            previous.isEmpty ? null : '${previous.last.path}/$blobsDirName',
+      );
+    }
     return tmp.renameSync('${root.path}/$name').path;
   } catch (_) {
     if (tmp.existsSync()) tmp.deleteSync(recursive: true);
     rethrow;
   }
+}
+
+/// Unterverzeichnis der Blobs in einer Sicherung.
+const String blobsDirName = 'blobs';
+
+/// Fertige Blobs (`<Namensraum>/blobs/<ab>/<hash>`) aus [from] nach [to].
+/// Liegt dieselbe Datei schon in der vorigen Sicherung [previous], wird sie
+/// hart verlinkt statt kopiert: Blobs sind unveränderlich und nach ihrem
+/// Inhalt benannt, mehrere Sicherungen teilen sich so den Platz. Neu
+/// kopierte Dateien werden gegen ihren Hash geprüft. Teilübertragungen und
+/// Zwischendateien gehören nicht in die Sicherung.
+Future<void> _backupBlobs(
+    {required String from, required String to, String? previous}) async {
+  final root = Directory(from);
+  if (!root.existsSync()) return;
+  for (final ns in root.listSync().whereType<Directory>()) {
+    final blobs = Directory('${ns.path}/blobs');
+    if (!blobs.existsSync()) continue;
+    final nsName = ns.uri.pathSegments.lastWhere((s) => s.isNotEmpty);
+    for (final f in blobs.listSync(recursive: true).whereType<File>()) {
+      final hash = f.uri.pathSegments.last;
+      if (!isValidBlobHash(hash)) continue;
+      final rel = '$nsName/blobs/${hash.substring(0, 2)}/$hash';
+      final target = File('$to/$rel');
+      target.parent.createSync(recursive: true);
+      final old = previous == null ? null : File('$previous/$rel');
+      if (old != null &&
+          old.existsSync() &&
+          !Platform.isWindows &&
+          Process.runSync('ln', [old.path, target.path]).exitCode == 0) {
+        continue;
+      }
+      await f.copy(target.path);
+      final digest = await sha256.bind(target.openRead()).first;
+      if ('$digest' != hash) {
+        throw StateError('Blob $hash in der Sicherung passt nicht');
+      }
+    }
+  }
+}
+
+/// Spielt die Blobs einer Sicherung nach [blobDir] zurück. Vorhandene
+/// Dateien bleiben (gleicher Name heißt gleicher Inhalt). Gibt die Zahl
+/// zurückgespielter Blobs zurück.
+int _restoreBlobs({required String from, required String blobDir}) {
+  final root = Directory(from);
+  if (!root.existsSync()) return 0;
+  var restored = 0;
+  for (final f in root.listSync(recursive: true).whereType<File>()) {
+    if (!isValidBlobHash(f.uri.pathSegments.last)) continue;
+    final rel = f.path.substring(root.path.length);
+    final target = File('$blobDir$rel');
+    if (target.existsSync()) continue;
+    target.parent.createSync(recursive: true);
+    final tmp = File('${target.path}.wiederherstellung');
+    f.copySync(tmp.path);
+    tmp.renameSync(target.path);
+    restored++;
+  }
+  return restored;
 }
 
 /// Vollständige Sicherungen in [backupDir], die älteste zuerst.
@@ -138,7 +214,8 @@ List<String> pruneBackups(String backupDir,
 /// und holen alles ab. Schlüssel und Admin-Passwort kommen aus der
 /// Sicherung, damit die Geräte das Relay am Fingerabdruck wiedererkennen.
 /// Vorhandene Dateien werden beiseite gelegt, nicht gelöscht.
-String restoreBackup({required String from, required String dataDir}) {
+String restoreBackup(
+    {required String from, required String dataDir, String? blobDir}) {
   final source = Directory(from);
   if (!File('${source.path}/$relayDbFile').existsSync()) {
     throw StateError('Keine Sicherung: ${source.path}/$relayDbFile fehlt');
@@ -158,6 +235,9 @@ String restoreBackup({required String from, required String dataDir}) {
     }
     writePrivateFile(target, backup.readAsStringSync());
   }
+  _restoreBlobs(
+      from: '${source.path}/$blobsDirName',
+      blobDir: blobDir ?? '$dataDir/blobs');
   return serverId;
 }
 
@@ -219,7 +299,11 @@ final class BackupSchedule {
       });
       if (recent.isNotEmpty) return;
       final path = await writeBackup(
-          store: store, dataDir: dataDir, backupDir: config.dir, now: now);
+          store: store,
+          dataDir: dataDir,
+          backupDir: config.dir,
+          now: now,
+          blobDir: config.blobDir);
       final removed = pruneBackups(config.dir, keep: config.keep, now: now);
       _log('Sicherung geschrieben: $path'
           '${removed.isEmpty ? '' : ' (${removed.length} alte entfernt)'}');
