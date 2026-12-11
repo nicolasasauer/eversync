@@ -75,7 +75,7 @@ Zwei Wege:
 - **B: `Store` auf Drift**, eversync-Tabellen in derselben Datenbank, eine Transaktion für beides. Strenger, aber mehr Arbeit, und eversync hinge an der Drift-Version der App.
 
 ### 3.6 Lizenz und Veröffentlichung
-**Entschieden:** MIT bleibt, das Repo bleibt vorerst privat. Das Repo trägt bereits die MIT-Lizenz, laut `CLAUDE.md` soll es später öffentlich werden. Vorher die Historie prüfen: Der Merge-Commit `a88e128` (PR #14, über die GitHub-Oberfläche) trägt als Autor eine persönliche Adresse statt der noreply-Adresse. Abhilfe: in den GitHub-Einstellungen „Keep my email addresses private“ setzen; bereits vorhandene Commits blieben ohne Umschreiben der Historie sichtbar.
+**Entschieden:** MIT bleibt. Seit 11.12.2026 ist das Repo öffentlich; Apps beziehen die Pakete über die Git-URL ohne Token (`docs/INTEGRATION.md`, Abschnitt 2). Früherer Stand: vorerst privat. Das Repo trägt bereits die MIT-Lizenz, laut `CLAUDE.md` soll es später öffentlich werden. Vorher die Historie prüfen: Der Merge-Commit `a88e128` (PR #14, über die GitHub-Oberfläche) trägt als Autor eine persönliche Adresse statt der noreply-Adresse. Abhilfe: in den GitHub-Einstellungen „Keep my email addresses private“ setzen; bereits vorhandene Commits blieben ohne Umschreiben der Historie sichtbar.
 
 ### Weitere Punkte
 
