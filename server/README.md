@@ -162,6 +162,13 @@ Namensraums; gleicher Inhalt in zwei Apps liegt deshalb zweimal da. Das
 Kontingent gilt je Namensraum; ist es erschöpft, lehnt das Relay weitere
 Blobs ab (507), Änderungen kommen weiter an.
 
+Einmal am Tag räumt der Server auf: Blobs, auf die **keine** Änderung im
+Protokoll verweist (abgebrochene oder nie genutzte Uploads), und liegen
+gebliebene Teilübertragungen, jeweils erst nach 7 Tagen. Das Relay kennt den
+aktuellen Zustand der Apps nicht (keine App-Logik); ein ersetztes Foto
+bleibt deshalb, solange eine alte Änderung darauf verweist. Auf den Geräten
+räumt `DeviceMesh.collectBlobGarbage` ersetzte Fotos auf.
+
 **Die laufende Sicherung enthält die Blobs nicht** (sie können groß sein).
 Wer sie sichern will, sichert `<data>/blobs` zusätzlich, z. B. mit `rsync`
 auf einen anderen Datenträger. Fertige Blobs ändern sich nie, eine
@@ -276,6 +283,8 @@ dart test
   mit dem ausgegebenen Code, Code nur einmal gültig, Rechte und Aufräumen
   des Steuer-Sockets, liegen gebliebener Socket, ohne Server, Terminal-QR
   enthält genau die Module des QR-Codes
+- `test/blob_gc_test.dart`: Aufräumen nur ohne Verweis und nach der
+  Wartefrist, Teilübertragungen, nachgehende Uhr
 - `test/backup_test.dart`: Sicherung vollständig und nur für den Besitzer
   lesbar, Aufräumen, Zeitplan, Fehler nur im Log (auch bei unlesbarem
   Ziel), vor- und nachgehende Uhr; Ende zu Ende mit echten

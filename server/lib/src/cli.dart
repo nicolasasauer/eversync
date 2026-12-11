@@ -16,7 +16,11 @@ import 'relay_server.dart';
 /// Ein laufendes `eversync-server`: Relay und Weboberfläche.
 final class RunningServer {
   RunningServer._(this.relay, this.admin, this._store, this.backups, this._lock,
-      this._control);
+      this._control, this.blobs, this._blobGc);
+
+  /// Blobs je Namensraum.
+  final RelayBlobs blobs;
+  final Timer _blobGc;
 
   final RelayServer relay;
   final AdminServer admin;
@@ -30,6 +34,7 @@ final class RunningServer {
   /// Beendet beide Server und schließt die Datenbank (wartet laufende
   /// Transaktionen und eine laufende Sicherung ab).
   Future<void> close() async {
+    _blobGc.cancel();
     await backups.stop();
     await _control?.close();
     await admin.close();
@@ -128,6 +133,11 @@ Future<RunningServer> _start(ServerConfig config, Directory dir, DataLock lock,
           '(bitte notieren; ändern unter "Passwort ändern")'));
   final store = SqliteRelayStore.open('${dir.path}/relay.db');
   RelayServer? relay;
+  final blobs = RelayBlobs(
+    root: config.blobDir ?? '${dir.path}/blobs',
+    maxBlobBytes: config.blobMaxBytes,
+    quotaBytes: config.blobQuotaBytes,
+  );
   try {
     relay = await RelayServer.start(
       storage: store,
@@ -140,11 +150,7 @@ Future<RunningServer> _start(ServerConfig config, Directory dir, DataLock lock,
           : (_) async => List.of(config.addresses),
       maxDrift: config.maxDrift,
       log: out,
-      blobsFor: RelayBlobs(
-        root: config.blobDir ?? '${dir.path}/blobs',
-        maxBlobBytes: config.blobMaxBytes,
-        quotaBytes: config.blobQuotaBytes,
-      ).backendFor,
+      blobsFor: blobs.backendFor,
     );
     final admin = await AdminServer.start(
       relay: relay,
@@ -176,7 +182,23 @@ Future<RunningServer> _start(ServerConfig config, Directory dir, DataLock lock,
             'Weboberfläche.');
       }
     }
-    return RunningServer._(relay, admin, store, backups, lock, control);
+    // Einmal am Tag: Blobs ohne Verweis und liegen gebliebene
+    // Teilübertragungen (älter als 7 Tage) entfernen.
+    final running = relay;
+    Future<void> collect() async {
+      try {
+        final n = await blobs.collectGarbage(
+            running.relay, running.membership.namespaces);
+        if (n > 0) out('Blobs aufgeräumt: $n entfernt');
+      } catch (e) {
+        out('Aufräumen der Blobs fehlgeschlagen: $e');
+      }
+    }
+
+    final blobGc =
+        Timer.periodic(const Duration(hours: 24), (_) => unawaited(collect()));
+    return RunningServer._(
+        relay, admin, store, backups, lock, control, blobs, blobGc);
   } catch (_) {
     await relay?.close();
     await store.close();
