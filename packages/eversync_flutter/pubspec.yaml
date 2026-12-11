@@ -23,6 +23,7 @@ dependencies:
     sdk: flutter
   path_provider: ^2.1.0
   qr: ^3.0.2
+  flutter_secure_storage: ">=9.2.2 <11.0.0"
   # 3.x bringt SQLite über Build-Hooks auf allen Plattformen mit
   # (ohne sqlite3_flutter_libs).
   sqlite3: ^3.0.0
