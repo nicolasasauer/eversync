@@ -86,6 +86,18 @@ Schreibweise; im Zweifel nur aus dem eigenen Netz oder dem Tailnet öffnen.
    diesem Gerät gekoppelt sind, nutzen das Relay nach ihrem nächsten Sync
    ebenfalls.
 
+Ohne Browser, direkt auf dem Pi (oder per SSH):
+
+```sh
+docker exec -it eversync-server eversync-server invite
+```
+
+Das gibt den QR-Code im Terminal aus (schwarz auf weiß, auch in hellen
+Terminals richtig herum), dazu den Code zum Abtippen und die Adressen.
+`invite` spricht den laufenden Server über `run/control.sock` im
+Datenverzeichnis an (Verzeichnis 0700, nur für den Besitzer); unter Windows
+gibt es das nicht, dort die Weboberfläche nutzen.
+
 Eine Einladung gilt für ein Gerät und 5 Minuten. Den Namensraum bringt das
 Gerät mit.
 
@@ -108,6 +120,7 @@ Geräte ihr ganzes Protokoll hoch.
 ```
 eversync-server [serve] [Optionen]
 eversync-server reset-admin-password [--data DIR]
+eversync-server invite [--data DIR]
 eversync-server backup [--data DIR] [--backup-dir DIR]
 eversync-server restore <Sicherungsverzeichnis> [--data DIR]
 ```
@@ -259,6 +272,10 @@ dart test
 - `test/blob_e2e_test.dart`: Foto über das Relay von einem Gerät zum
   anderen, Namensräume getrennt, Geräte liefern aus und nehmen nichts an,
   Kontingent, Optionen
+- `test/invite_test.dart`: `invite` neben dem laufenden Server, Kopplung
+  mit dem ausgegebenen Code, Code nur einmal gültig, Rechte und Aufräumen
+  des Steuer-Sockets, liegen gebliebener Socket, ohne Server, Terminal-QR
+  enthält genau die Module des QR-Codes
 - `test/backup_test.dart`: Sicherung vollständig und nur für den Besitzer
   lesbar, Aufräumen, Zeitplan, Fehler nur im Log (auch bei unlesbarem
   Ziel), vor- und nachgehende Uhr; Ende zu Ende mit echten

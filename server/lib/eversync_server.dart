@@ -17,6 +17,8 @@ export 'src/backup.dart'
         restoreBackup,
         writeBackup;
 export 'src/blobs.dart' show RelayBlobs;
+export 'src/control.dart'
+    show ControlServer, controlSocketPath, qrTerminal, requestInvitation;
 export 'src/cli.dart' show RunningServer, ServerConfig, runCli, startServer;
 export 'src/membership.dart'
     show RelayMembership, isValidNamespace, maxNamespaceLength;

@@ -10,12 +10,13 @@ import 'admin.dart';
 import 'admin_password.dart';
 import 'backup.dart';
 import 'blobs.dart';
+import 'control.dart';
 import 'relay_server.dart';
 
 /// Ein laufendes `eversync-server`: Relay und Weboberfläche.
 final class RunningServer {
-  RunningServer._(
-      this.relay, this.admin, this._store, this.backups, this._lock);
+  RunningServer._(this.relay, this.admin, this._store, this.backups, this._lock,
+      this._control);
 
   final RelayServer relay;
   final AdminServer admin;
@@ -24,11 +25,13 @@ final class RunningServer {
   /// Die laufende Sicherung.
   final BackupSchedule backups;
   final DataLock? _lock;
+  final ControlServer? _control;
 
   /// Beendet beide Server und schließt die Datenbank (wartet laufende
   /// Transaktionen und eine laufende Sicherung ab).
   Future<void> close() async {
     await backups.stop();
+    await _control?.close();
     await admin.close();
     await relay.close();
     await _store.close();
@@ -163,7 +166,17 @@ Future<RunningServer> _start(ServerConfig config, Directory dir, DataLock lock,
           '${config.backup.dir} (die neuesten ${config.backupKeep} bleiben).');
       backups.start();
     }
-    return RunningServer._(relay, admin, store, backups, lock);
+    ControlServer? control;
+    if (controlSocketSupported) {
+      try {
+        control = await ControlServer.start(dataDir: dir.path, relay: relay);
+      } catch (e) {
+        // Ohne Steuer-Socket läuft alles außer `eversync-server invite`.
+        out('Steuer-Socket nicht verfügbar ($e); Einladungen dann über die '
+            'Weboberfläche.');
+      }
+    }
+    return RunningServer._(relay, admin, store, backups, lock, control);
   } catch (_) {
     await relay?.close();
     await store.close();
@@ -238,6 +251,8 @@ Future<int> runCli(List<String> arguments,
         return 64;
       }
       return _restore(args.rest[1], dataDir, out);
+    case 'invite':
+      return _invite(dataDir, log ?? stdout.writeln);
     case 'reset-admin-password':
       Directory(dataDir).createSync(recursive: true);
       final password = AdminPassword.reset('$dataDir/admin.json');
@@ -328,6 +343,36 @@ Future<int> _backupNow(
   }
 }
 
+/// `eversync-server invite`: Einladung vom laufenden Server holen und als
+/// QR-Code im Terminal ausgeben (für den Pi ohne Bildschirm, im Container
+/// mit `docker exec -it eversync-server eversync-server invite`).
+Future<int> _invite(String dataDir, void Function(String) out) async {
+  if (!controlSocketSupported) {
+    out('Unter Windows bitte die Weboberfläche nutzen.');
+    return 1;
+  }
+  try {
+    final inv = await requestInvitation(dataDir);
+    final minutes = ((inv['expiresAt']! as int) -
+            DateTime.now().millisecondsSinceEpoch +
+            30000) ~/
+        60000;
+    out(qrTerminal(inv['uri']! as String,
+        ansi: stdout.hasTerminal && stdout.supportsAnsiEscapes));
+    out('In der App „Mit Gerät oder Relay verbinden“ wählen und den QR-Code '
+        'scannen, oder den Code eintippen:');
+    out('');
+    out('    ${inv['code']}');
+    out('');
+    out('Adressen: ${(inv['addresses']! as List).join(', ')}');
+    out('Gültig für ein Gerät und etwa $minutes min.');
+    return 0;
+  } on StateError catch (e) {
+    out(e.message);
+    return 1;
+  }
+}
+
 /// `eversync-server restore <dir>`: nur bei gestopptem Server.
 int _restore(String from, String dataDir, void Function(String) out) {
   useSystemSqlite();
@@ -371,6 +416,7 @@ String _usage(ArgParser parser) => 'eversync-server [Befehl] [Optionen]\n\n'
     'Befehle:\n'
     '  serve                  Relay und Weboberfläche starten (Standard)\n'
     '  reset-admin-password   Neues Admin-Passwort erzeugen und ausgeben\n'
+    '  invite                 Einladung als QR-Code und Code (Server läuft)\n'
     '  backup                 Sofort eine Sicherung schreiben\n'
     '  restore <Verzeichnis>  Sicherung zurückspielen (Server gestoppt)\n\n'
     'Optionen (auch als Umgebungsvariable EVERSYNC_…):\n${parser.usage}';
