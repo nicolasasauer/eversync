@@ -57,6 +57,20 @@ Hintergrund und Begründungen: `docs/KONZEPT.md`, Abschnitte 5–8.
 
 Eine Änderung, die diese Form verletzt oder als JSON größer als 256 KiB ist (`Relay.maxChangeBytes`), wird mit Grund abgelehnt (`rejected`), der Rest des Stapels wird trotzdem angenommen. Große Inhalte gehören später in Blobs.
 
+## 2a. Blobs (Meilenstein 5, Teil 1)
+
+Große Inhalte (Bilder, Dateien) stehen nicht in der Änderung, sondern als **Verweis** in einem Feld:
+
+```json
+{"$blob": "sha256:<64 Hex-Ziffern, klein>", "size": 123456, "type": "image/jpeg"}
+```
+
+- Inhaltsadressiert und unveränderlich: Adresse = SHA-256 über den Inhalt (entschieden 10.12.2026: über den Klartext; mit Ende-zu-Ende-Verschlüsselung später `sha256-enc`). Ein geändertes Bild ist ein neuer Blob mit neuem Verweis.
+- Für die Zusammenführung ist der Verweis ein gewöhnlicher Wert (Feld-LWW). Verweise mit unbekanntem Verfahren bleiben erhalten, werden aber nicht geladen.
+- `type` ist nur Information. Ein Blob ist höchstens 4 GiB groß.
+- **Manifest** für die Übertragung: `{"hash", "size", "blockSize": 262144, "blocks": [<SHA-256 je Block>]}`. Blöcke zu 256 KiB, der letzte kürzer, ein leerer Blob hat keine Blöcke. Jeder Block wird beim Empfang einzeln geprüft, das Ganze vor dem Sichtbarwerden noch einmal. Eine abgebrochene Übertragung wird mit den fehlenden Blöcken fortgesetzt.
+- Die Endpunkte für die Übertragung folgen mit Teil 2 (`docs/PLAN.md`, Schritt 5).
+
 ## 3. Sync-Endpunkte (Relay und Geräte)
 
 Gleich für Relay und Gerät (`SyncApi`). Fehler: HTTP-Status ≠ 2xx mit Körper `{"error": "<Text>"}`.
