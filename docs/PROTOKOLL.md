@@ -69,7 +69,16 @@ Große Inhalte (Bilder, Dateien) stehen nicht in der Änderung, sondern als **Ve
 - Für die Zusammenführung ist der Verweis ein gewöhnlicher Wert (Feld-LWW). Verweise mit unbekanntem Verfahren bleiben erhalten, werden aber nicht geladen.
 - `type` ist nur Information. Ein Blob ist höchstens 4 GiB groß.
 - **Manifest** für die Übertragung: `{"hash", "size", "blockSize": 262144, "blocks": [<SHA-256 je Block>]}`. Blöcke zu 256 KiB, der letzte kürzer, ein leerer Blob hat keine Blöcke. Jeder Block wird beim Empfang einzeln geprüft, das Ganze vor dem Sichtbarwerden noch einmal. Eine abgebrochene Übertragung wird mit den fehlenden Blöcken fortgesetzt.
-- Die Endpunkte für die Übertragung folgen mit Teil 2 (`docs/PLAN.md`, Schritt 5).
+- Endpunkte (Relay und Geräte, gleiche Anmeldung wie `/v1/changes`; nur wenn `hello` die Fähigkeit `blobs` meldet, sonst 404):
+
+| Anfrage | Antwort |
+|---|---|
+| `GET /v1/blobs/<hash>` | Manifest, 404 wenn nicht (vollständig) vorhanden |
+| `PUT /v1/blobs/<hash>` mit Manifest | `{"missing": [<Block>, …]}`: Übertragung beginnen oder fortsetzen. 413 zu groß, 507 Kontingent erschöpft |
+| `GET /v1/blobs/<hash>/<Block>` | `{"data": "<Base64>"}` |
+| `PUT /v1/blobs/<hash>/<Block>` mit `{"data": "<Base64>"}` | `{"missing": […], "complete": true/false}`. 409 ohne begonnene Übertragung, 422 Block passt nicht |
+
+  Der Empfänger prüft jeden Block gegen das Manifest und das Ganze gegen den Hash. Fehlt nach `PUT /v1/blobs/<hash>` nichts mehr (leerer Blob, alle Blöcke schon da), ist der Blob danach vorhanden. Blöcke gehen als Base64 in JSON, damit alle Endpunkte dieselbe Form haben (etwa ein Drittel mehr Daten; im Tailnet hinnehmbar).
 
 ## 3. Sync-Endpunkte (Relay und Geräte)
 

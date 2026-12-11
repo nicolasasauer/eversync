@@ -48,6 +48,18 @@ final class HttpTransport implements SyncTransport {
           _uri('/v1/changes',
               {'app': app, 'after': '$after', 'limit': '$limit'}))));
 
+  /// Eine beliebige Anfrage (z. B. für `BlobClient`).
+  Future<Map<String, Object?>> request(String method, String path,
+      {Object? body}) {
+    final request = http.Request(method, _uri(path));
+    if (body != null) {
+      request
+        ..headers['content-type'] = 'application/json; charset=utf-8'
+        ..body = jsonEncode(body);
+    }
+    return _send(request);
+  }
+
   void close() => _client.close();
 
   Uri _uri(String path, [Map<String, String>? query]) {

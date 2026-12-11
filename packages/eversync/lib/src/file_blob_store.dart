@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
@@ -82,6 +83,42 @@ final class FileBlobStore implements BlobStore {
 
   @override
   Future<bool> has(String hash) async => _blobFile(hash).existsSync();
+
+  @override
+  Future<List<int>> startUpload(BlobManifest manifest) async {
+    if (!await has(manifest.hash)) {
+      final f = File('${_partialDir(manifest.hash).path}/manifest.json');
+      if (!f.existsSync()) {
+        await _writeAtomic(f, utf8.encode(jsonEncode(manifest.toJson())));
+      }
+    }
+    return missingBlocks(manifest);
+  }
+
+  @override
+  Future<BlobManifest?> uploadManifest(String hash) async {
+    final f = File('${_partialDir(hash).path}/manifest.json');
+    if (!f.existsSync()) return null;
+    try {
+      return BlobManifest.fromJson(
+          jsonDecode(await f.readAsString()) as Map<String, Object?>);
+    } on Object {
+      return null; // kaputt: Übertragung beginnt neu
+    }
+  }
+
+  @override
+  Future<int> usedBytes() async {
+    var total = 0;
+    for (final d in ['blobs', 'partial']) {
+      final dir = Directory('$root/$d');
+      if (!dir.existsSync()) continue;
+      for (final e in dir.listSync(recursive: true)) {
+        if (e is File) total += e.lengthSync();
+      }
+    }
+    return total;
+  }
 
   @override
   Future<Uint8List?> read(String hash) async {
