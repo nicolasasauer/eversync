@@ -11,6 +11,7 @@ import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'blob_policy.dart';
+import 'identity_vault.dart';
 
 /// Zustand für die Oberfläche, zusammengefasst aus Planer und Mesh.
 @immutable
@@ -103,6 +104,10 @@ final class EverSync with WidgetsBindingObserver {
   /// [port]: fester Port für den Server auf dem Gerät. Ohne Angabe wählt
   /// das System beim ersten Start einen, der danach wiederverwendet wird,
   /// damit gekoppelte Geräte das Gerät unter der bekannten Adresse finden.
+  /// [identityVault]: Ablage des Geräteschlüssels. Standard: sicherer
+  /// Speicher des Systems ([SecureIdentityVault]), unter Linux die Datei
+  /// `identity.json` ([FileIdentityVault]). Eine vorhandene `identity.json`
+  /// zieht beim ersten Start in den sicheren Speicher um.
   /// [observeLifecycle]: an den App-Lebenszyklus koppeln (Standard: ja, in
   /// Tests ohne `WidgetsBinding` abschalten).
   /// [networkChanges]: ein Ereignis je Netzwechsel (z. B.
@@ -123,15 +128,23 @@ final class EverSync with WidgetsBindingObserver {
     Stream<Object?>? networkChanges,
     bool blobs = true,
     BlobPolicy blobPolicy = const BlobPolicy(),
+    IdentityVault? identityVault,
   }) async {
     final dir =
         directory ??
         '${(await getApplicationSupportDirectory()).path}/eversync/'
             '${_safeName(schema.app)}';
     Directory(dir).createSync(recursive: true);
-    final identity = loadOrCreateDeviceIdentity(
-      '$dir/identity.json',
+    final file = FileIdentityVault('$dir/identity.json');
+    final IdentityVault vault =
+        identityVault ??
+        (Platform.isLinux
+            ? file
+            : SecureIdentityVault(key: 'eversync:identity:${schema.app}'));
+    final identity = await loadOrCreateIdentityIn(
+      vault,
       name: deviceName,
+      legacy: identical(vault, file) ? null : file,
     );
     final store = SqliteStore.open('$dir/eversync.db');
     try {

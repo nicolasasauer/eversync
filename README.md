@@ -21,6 +21,21 @@ Robuste, offline-first Synchronisierung für eigene Flutter/Dart-Apps – über 
 | [`packages/eversync_flutter_scanner`](packages/eversync_flutter_scanner) | optionaler Kamera-Scanner für die Kopplung (`scanEverSyncQrCode`) | umgesetzt |
 | [`server/`](server) | Relay auf dem Pi (`eversync-server`): gekoppelt wie ein Gerät, Weboberfläche mit Admin-Passwort, SQLite, laufende Sicherung, Docker-Image für arm64/amd64 | Meilenstein 4 |
 
+## Einbinden
+
+eversync ist öffentlich; Apps binden die Pakete als Git-Abhängigkeit ein, ohne Token:
+
+```yaml
+dependencies:
+  eversync_flutter:   # Flutter-Apps (Flutter ≥ 3.38); bringt eversync und eversync_device mit
+    git:
+      url: https://github.com/nicolasasauer/eversync
+      ref: <Commit oder Tag>
+      path: packages/eversync_flutter
+```
+
+Reine Dart-Programme nehmen `packages/eversync` (und je nach Bedarf `eversync_sqlite`, `eversync_device`) auf dieselbe Weise. Schritt für Schritt für eine bestehende App: [docs/INTEGRATION.md](docs/INTEGRATION.md).
+
 ## Schnellstart
 
 ```dart

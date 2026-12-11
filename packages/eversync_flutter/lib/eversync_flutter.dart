@@ -10,6 +10,12 @@ export 'src/ever_sync.dart'
     show EverSync, EverSyncState, deviceIdFor, loadOrCreateDeviceIdentity;
 export 'src/blob_policy.dart' show BlobPolicy;
 export 'src/widgets/blob_image.dart' show EverSyncBlobImage;
+export 'src/identity_vault.dart'
+    show
+        FileIdentityVault,
+        IdentityVault,
+        SecureIdentityVault,
+        loadOrCreateIdentityIn;
 export 'src/widgets/devices_page.dart'
     show
         EverSyncDevicesPage,
