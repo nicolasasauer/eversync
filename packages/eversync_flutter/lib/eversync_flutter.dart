@@ -13,6 +13,12 @@ export 'src/ever_sync.dart'
         deviceIdFor,
         loadOrCreateDeviceIdentity,
         useSystemSqliteOnLinux;
+export 'src/identity_vault.dart'
+    show
+        FileIdentityVault,
+        IdentityVault,
+        SecureIdentityVault,
+        loadOrCreateIdentityIn;
 export 'src/widgets/devices_page.dart'
     show
         EverSyncDevicesPage,

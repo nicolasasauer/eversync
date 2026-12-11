@@ -22,6 +22,7 @@ dependencies:
     sdk: flutter
   path_provider: ^2.1.0
   qr: ^3.0.2
+  flutter_secure_storage: ">=9.2.2 <11.0.0"
   # Wie eversync_sqlite: 3.x verlangt Dart >= 3.10.
   sqlite3: ^2.6.0
   # Bringt SQLite auf Android und iOS mit. 0.5.x passt zu sqlite3 2.x.
