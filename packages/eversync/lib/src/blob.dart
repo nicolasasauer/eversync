@@ -243,6 +243,17 @@ abstract interface class BlobStore {
   /// ist).
   Future<List<int>> missingBlocks(BlobManifest manifest);
 
+  /// Beginnt (oder setzt fort) eine Übertragung: merkt sich [manifest]
+  /// dauerhaft, damit Blöcke auch nach einem Neustart zugeordnet werden
+  /// können, und gibt die fehlenden Blöcke zurück.
+  Future<List<int>> startUpload(BlobManifest manifest);
+
+  /// Das Manifest einer begonnenen, noch nicht fertigen Übertragung.
+  Future<BlobManifest?> uploadManifest(String hash);
+
+  /// Belegter Platz in Bytes (fertige Blobs und angefangene Blöcke).
+  Future<int> usedBytes();
+
   /// Legt Block [index] ab; wirft [BlobIntegrityException], wenn er nicht
   /// zum Manifest passt.
   Future<void> putBlock(BlobManifest manifest, int index, List<int> bytes);
@@ -268,6 +279,30 @@ abstract interface class BlobStore {
 final class MemoryBlobStore implements BlobStore {
   final Map<String, Uint8List> _blobs = {};
   final Map<String, Map<int, Uint8List>> _partial = {};
+  final Map<String, BlobManifest> _uploads = {};
+
+  @override
+  Future<List<int>> startUpload(BlobManifest manifest) async {
+    if (!_blobs.containsKey(manifest.hash)) _uploads[manifest.hash] = manifest;
+    return missingBlocks(manifest);
+  }
+
+  @override
+  Future<BlobManifest?> uploadManifest(String hash) async => _uploads[hash];
+
+  @override
+  Future<int> usedBytes() async {
+    var total = 0;
+    for (final b in _blobs.values) {
+      total += b.length;
+    }
+    for (final parts in _partial.values) {
+      for (final b in parts.values) {
+        total += b.length;
+      }
+    }
+    return total;
+  }
 
   /// Nur für Tests: wird vor jedem Ablegen eines Blocks aufgerufen und kann
   /// werfen (z. B. volle Platte).
@@ -315,16 +350,23 @@ final class MemoryBlobStore implements BlobStore {
   Future<bool> complete(BlobManifest manifest) async {
     if (_blobs.containsKey(manifest.hash)) {
       _partial.remove(manifest.hash);
+      _uploads.remove(manifest.hash);
       return true;
     }
     if ((await missingBlocks(manifest)).isNotEmpty) return false;
-    final parts = _partial[manifest.hash]!;
+    final parts = _partial[manifest.hash];
+    // Ein gleichzeitiger Aufruf hat die Teile schon zusammengesetzt (oder
+    // es sind gar keine nötig: leerer Blob).
+    if (parts == null && manifest.blocks.isNotEmpty) {
+      return _blobs.containsKey(manifest.hash);
+    }
     final all = BytesBuilder(copy: false);
     for (var i = 0; i < manifest.blocks.length; i++) {
-      all.add(parts[i]!);
+      all.add(parts![i]!);
     }
     final bytes = all.takeBytes();
     _partial.remove(manifest.hash);
+    _uploads.remove(manifest.hash);
     if (bytes.length != manifest.size || sha256Hex(bytes) != manifest.hash) {
       throw BlobIntegrityException('Blob ${manifest.hash} passt nicht');
     }
@@ -342,6 +384,7 @@ final class MemoryBlobStore implements BlobStore {
   Future<void> delete(String hash) async {
     _blobs.remove(hash);
     _partial.remove(hash);
+    _uploads.remove(hash);
   }
 
   @override

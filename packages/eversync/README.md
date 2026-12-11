@@ -17,6 +17,10 @@ Netzwerk; der HTTP-Transport liegt getrennt in `package:eversync/http.dart`.
 - `BlobManifest`: Blöcke zu 256 KiB mit Hash je Block, für fortsetzbare und einzeln geprüfte Übertragung
 - `BlobStore`: `MemoryBlobStore` und `FileBlobStore` (`package:eversync/blobs_io.dart`). Sichtbar wird ein Blob erst vollständig und geprüft; jeder Block und jeder Blob entsteht als Zwischendatei und wird nach der Prüfung umbenannt. Gleicher Inhalt liegt nur einmal da.
 
+**Blobs** (Teil 2: Übertragung)
+- `SyncApi(backend, blobs: StoreBlobBackend(store, maxBlobBytes:, quotaBytes:))`: `/v1/blobs/…` und Fähigkeit `blobs` in `hello`
+- `BlobClient` über `InMemoryTransport.request`/`HttpTransport.request`, `BlobTransfer.upload`/`download`: fortsetzbar, jeder Block geprüft, nichts Halbes sichtbar
+
 **Protokoll**
 - `Relay`: Server-Logik ohne Socket (speichert, vergibt `seq`, stempelt, ein Push-Stapel pro Transaktion), kennt keine App-Logik. Datenhaltung über `RelayStore`: `RelayStorage` im Speicher, `SqliteRelayStore` in `eversync_sqlite`
 - `ReplicaPeer`: ein Gerät als Gegenstelle (Mesh), dieselbe API wie das Relay
@@ -63,6 +67,7 @@ EVERSYNC_PROPERTY_SEED=123 dart test test/sync_property_test.dart
 - `test/sync_test.dart`: Push/Pull mit Cursor, Uhrversatz, Quarantäne, Fehlerinjektion (verlorene Anfragen und Antworten, volle Platte, Server-Neustart, Datenverlust am Server)
 - `test/sync_property_test.dart`: zufällige Sync-Runden mit Relay und Mesh, mit Fehlern, verstellten Uhren und Quarantäne-Entscheidungen gegen ein Referenzmodell
 - `test/blob_test.dart`: Verweis und Manifest, Vertragstests für beide Blob-Speicher (Abbruch und Fortsetzung, falscher Block, lügendes Manifest, volle Platte, gleichzeitige Übertragung desselben Blobs, Pfad-Tricks)
+- `test/blob_transfer_test.dart`: Hoch- und Herunterladen, Abbruch und Fortsetzung in beide Richtungen, Server-Neustart mitten im Upload, verfälschter Block, Grenzen (413, 507), Fehlerstatus, gleichzeitige Uploads, leerer Blob, über HTTP
 - `test/peer_test.dart`: Geräte als Gegenstelle, Weiterreichen, gemischt mit dem Relay, Fehlerinjektion im Mesh
 - `test/http_test.dart`: dasselbe Protokoll über echtes HTTP (Loopback)
 - `test/relay_test.dart`: Relay-Stapel ganz oder gar nicht, Duplikate im Stapel, `onAccepted`, Pull über fremde Namensräume
