@@ -137,6 +137,9 @@ eversync-server restore <Sicherungsverzeichnis> [--data DIR]
 | `--backup-dir` | `EVERSYNC_BACKUP_DIR` | `<data>/backups` |
 | `--backup-hours` | `EVERSYNC_BACKUP_HOURS` | `24` (`0` schaltet ab) |
 | `--backup-keep` | `EVERSYNC_BACKUP_KEEP` | `7` |
+| `--blob-dir` | `EVERSYNC_BLOB_DIR` | `<data>/blobs` |
+| `--blob-max-mb` | `EVERSYNC_BLOB_MAX_MB` | `1024` (`0` = bis 4 GiB) |
+| `--blob-quota-mb` | `EVERSYNC_BLOB_QUOTA_MB` | `10240` je Namensraum (`0` = unbegrenzt) |
 
 `--address` braucht man nur, wenn die automatisch erkannten Adressen nicht
 stimmen (z. B. ohne Host-Netz im Container oder hinter einer
@@ -148,6 +151,21 @@ Passwort vergessen:
 docker exec eversync-server eversync-server reset-admin-password
 docker restart eversync-server
 ```
+
+## Blobs (Bilder, Dateien)
+
+Geräte laden Blobs, auf die ihre Daten verweisen, zum Relay hoch; andere
+Geräte holen sie dort ab (`docs/PROTOKOLL.md`, Abschnitt 2a). Je Namensraum
+gibt es ein eigenes Verzeichnis unter `<data>/blobs` (Name = gekürzter
+SHA-256 des Namensraums). Ein Gerät sieht nur die Blobs seines
+Namensraums; gleicher Inhalt in zwei Apps liegt deshalb zweimal da. Das
+Kontingent gilt je Namensraum; ist es erschöpft, lehnt das Relay weitere
+Blobs ab (507), Änderungen kommen weiter an.
+
+**Die laufende Sicherung enthält die Blobs nicht** (sie können groß sein).
+Wer sie sichern will, sichert `<data>/blobs` zusätzlich, z. B. mit `rsync`
+auf einen anderen Datenträger. Fertige Blobs ändern sich nie, eine
+inkrementelle Kopie genügt.
 
 ## Daten und Sicherung
 
@@ -251,6 +269,9 @@ dart test
   Abmelden und Ablauf
 - `test/cli_test.dart`: erster Start (Passwort im Log, Identität), Neustart
   mit derselben Identität, `reset-admin-password`, Dateirechte, Optionen
+- `test/blob_e2e_test.dart`: Foto über das Relay von einem Gerät zum
+  anderen, Namensräume getrennt, Geräte liefern aus und nehmen nichts an,
+  Kontingent, Optionen
 - `test/invite_test.dart`: `invite` neben dem laufenden Server, Kopplung
   mit dem ausgegebenen Code, Code nur einmal gültig, Rechte und Aufräumen
   des Steuer-Sockets, liegen gebliebener Socket, ohne Server, Terminal-QR

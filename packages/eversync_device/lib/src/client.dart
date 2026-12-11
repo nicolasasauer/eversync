@@ -188,6 +188,11 @@ final class DeviceTransport implements SyncTransport {
         'limit': '$limit',
       }));
 
+  /// Eine beliebige angemeldete Anfrage (z. B. für `BlobClient`).
+  Future<Map<String, Object?>> request(String method, String path,
+          {Object? body}) =>
+      _call(method, path, body: body);
+
   void close() => _http.close();
 
   /// Teilt der Gegenstelle mit, dass es bei dieser Neues gibt

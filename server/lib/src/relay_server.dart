@@ -26,6 +26,7 @@ final class RelayServer {
     this.name,
     this._addresses,
     this._log,
+    this._blobsFor,
   );
 
   /// Startet das Relay auf [port] (0 = frei wählen).
@@ -44,6 +45,7 @@ final class RelayServer {
     int Function()? clock,
     Random? random,
     void Function(String message)? log,
+    BlobBackend Function(String app)? blobsFor,
   }) async {
     final context = SecurityContext(withTrustedRoots: false)
       ..useCertificateChainBytes(utf8.encode(identity.certificatePem))
@@ -96,6 +98,7 @@ final class RelayServer {
       name,
       addressesOf,
       log ?? (_) {},
+      blobsFor,
     );
     server.listen(s._handle, onError: (Object _) {});
     return s;
@@ -158,10 +161,11 @@ final class RelayServer {
           }
           final session = await gate.authenticate(request);
           if (session == null) return (401, {'error': 'nicht angemeldet'});
-          final body =
-              request.method == 'POST' ? await readBody(request) : null;
-          final response =
-              await SyncApi(_ScopedBackend(relay, session.app)).handle(
+          // Körper auch bei PUT (Blobs), nie bei GET.
+          final body = request.method == 'GET' ? null : await readBody(request);
+          final response = await SyncApi(_ScopedBackend(relay, session.app),
+                  blobs: _blobsFor?.call(session.app))
+              .handle(
             ApiRequest(
               request.method,
               request.uri.path,
@@ -175,6 +179,9 @@ final class RelayServer {
       );
 
   static String _short(String fp) => fp.substring(0, 10);
+
+  /// Blob-Speicher je Namensraum (`null`: keine Blobs).
+  final BlobBackend Function(String app)? _blobsFor;
 }
 
 /// Das Relay aus Sicht eines angemeldeten Geräts: nur sein Namensraum.

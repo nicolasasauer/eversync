@@ -33,9 +33,14 @@ abstract interface class BlobBackend {
 
 /// [BlobBackend] auf einem [BlobStore], mit Grenzen für Größe und Platz.
 final class StoreBlobBackend implements BlobBackend {
-  StoreBlobBackend(this.store, {this.maxBlobBytes, this.quotaBytes});
+  StoreBlobBackend(this.store,
+      {this.maxBlobBytes, this.quotaBytes, this.acceptUploads = true});
 
   final BlobStore store;
+
+  /// `false`: nur ausliefern, Uploads mit 403 ablehnen (Server auf einem
+  /// Gerät: Andere sollen nicht dessen Speicher füllen).
+  final bool acceptUploads;
 
   /// Größter angenommener Blob; `null`: [maxBlobSize].
   final int? maxBlobBytes;
@@ -60,6 +65,9 @@ final class StoreBlobBackend implements BlobBackend {
 
   @override
   Future<List<int>> offer(BlobManifest manifest) async {
+    if (!acceptUploads) {
+      throw const ProtocolException(403, 'nimmt keine Blobs an');
+    }
     if (await store.has(manifest.hash)) return const [];
     if (manifest.size > (maxBlobBytes ?? maxBlobSize)) {
       throw const ProtocolException(413, 'Blob zu groß');
@@ -78,6 +86,9 @@ final class StoreBlobBackend implements BlobBackend {
   @override
   Future<BlobUploadState> putBlock(
       String hash, int index, List<int> bytes) async {
+    if (!acceptUploads) {
+      throw const ProtocolException(403, 'nimmt keine Blobs an');
+    }
     if (!isValidBlobHash(hash)) {
       throw const ProtocolException(400, 'ungültiger Hash');
     }
