@@ -253,13 +253,14 @@ List<ImportedRecord> recordsOf(List<Map<String, Object?>> rows, String id,
 await sync.replica.importRecords(
     'sessions',
     recordsOf(await db.query('sessions'), 'id', sessionFieldsFromRow),
-    importId: 'focus-flow-legacy-v1');
+    importId: 'focus-flow-legacy-v1:sessions');
 await sync.replica.importRecords(
     'subjects',
     recordsOf(await db.query('subjects'), 'name', subjectFieldsFromRow),
-    importId: 'focus-flow-legacy-v1');
+    importId: 'focus-flow-legacy-v1:subjects');
 ```
 
+- **Je Sammlung eine eigene `importId`.** eversync merkt sich die ID für die ganze Replica, nicht je Sammlung. Mit derselben ID für `sessions` und `subjects` würde der zweite Import still übergangen (in focus-flow durch einen Test aufgefallen).
 - **Gelöschte Zeilen** (`is_deleted = 1`) mit `isDeleted: true` als Feld übernehmen, nicht mit `deleted: true`. So bleiben sie im Papierkorb wiederherstellbar.
 - **`updated_at`** wird zur HLC: Bei Konflikten gewinnt, was zuletzt geändert wurde, auch wenn mehrere Geräte dieselben alten Daten importieren (der bisherige Sync hat sie oft schon geteilt). Die Standardfächer haben `updated_at = 0`; jede echte Änderung gewinnt gegen sie.
 - Ein Zeitpunkt in der Zukunft (falsche Uhr) wird auf jetzt begrenzt, damit er am Relay nicht in Quarantäne landet.
@@ -297,6 +298,17 @@ await sync.replica.importRecords(
 - Alte und neue App-Version synchronisieren **nicht** miteinander (anderes Protokoll). Alle Geräte möglichst zeitnah aktualisieren. Was ein Gerät in der Zwischenzeit erfasst, geht nicht verloren: Es wird beim ersten Start der neuen Version importiert.
 - Jedes Gerät importiert seine eigene `focus_flow.db`. Überschneidungen führt eversync zusammen (zuletzt geändert gewinnt, Felder einzeln).
 - Danach einmal koppeln: entweder alle mit dem Relay oder ein Gerät mit dem Relay und die übrigen mit diesem Gerät.
+
+## 10a. Übergang: parallel zum alten Sync, hinter einem Schalter
+
+So läuft focus-flow zuerst (Entscheidung 11.12.2026): Der alte Sync bleibt unverändert, eversync kommt hinter einem Schalter dazu, der standardmäßig **aus** ist.
+
+- **Aus heißt aus:** Kein `EverSync.open`, also keine Datei, kein Server, kein Schlüssel. Auch die Einstellungen der App bleiben unberührt; der Schalter wird erst gespeichert, wenn jemand ihn betätigt. Tests prüfen genau das, mit Gegenprobe.
+- **Keine Projektion wie in Schritt 5**, solange der alte Sync noch in dieselben Tabellen schreibt. `replaceAll` beim ersten Start und Schreiben ohne Vergleich könnten sonst eine Zeile überschreiben, die der alte Sync gerade gebracht hat.
+- Stattdessen eine **Brücke**, die in beide Richtungen abgleicht. Sie nutzt dieselbe Regel wie der alte Sync (in focus-flow: neueres `updatedAt` gewinnt, bei Gleichstand die größere Geräte-ID) und schreibt nur über dessen Merge-Funktion in die Tabellen. So überschreibt sie nie etwas Neueres, auch wenn der alte Sync mitten im Abgleich schreibt, und löscht nichts. Gelöscht wird weiter über das `isDeleted`-Feld. Ein zweiter Abgleich ändert nichts.
+- Anstoß: nach jeder lokalen Änderung (gebündelt), nach empfangenen eversync-Änderungen (`replica.updates` mit `remote`) und beim Start. Der Import (Schritt 7) läuft beim ersten Einschalten.
+- In dieser Phase gewinnen ganze Zeilen, wie im alten Sync. Feld-LWW (Schritt 3) greift erst nach der Umstellung, wenn der alte Sync entfällt und die Projektion aus Schritt 5 übernimmt.
+- Ausschalten schließt eversync und behält dessen Daten; Wiedereinschalten setzt dort fort, ohne doppelten Import.
 
 ## 11. Tests in der App
 
