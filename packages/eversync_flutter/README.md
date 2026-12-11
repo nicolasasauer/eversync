@@ -86,7 +86,8 @@ Texte auch ohne Widget.
 Das Paket bringt keine Kamera mit, weil die üblichen Scanner nicht auf
 allen Plattformen laufen (z. B. `mobile_scanner` nicht unter Windows und
 Linux). Die App übergibt `scanQrCode`; ohne ihn bleibt das Abtippen des
-Codes. Beispiel mit `mobile_scanner`:
+Codes. Fertig dafür: [`eversync_flutter_scanner`](../eversync_flutter_scanner)
+(`scanQrCode: scanEverSyncQrCode`). Oder selbst, z. B. mit `mobile_scanner`:
 
 ```dart
 Future<String?> scanWithCamera(BuildContext context) =>
