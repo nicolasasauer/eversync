@@ -153,13 +153,32 @@ final class Replica {
     final clock =
         HlcClock(deviceId, wallClock: wallClock, maxDrift: maxClockDrift);
     if (saved != null) clock.restore(saved);
-    return Replica._(
+    final replica = Replica._(
       schema,
       deviceId,
       store,
       clock,
       IdGenerator(random: random, wallClock: wallClock),
     );
+    await replica._migrateSchema();
+    return replica;
+  }
+
+  static const String _schemaVersionKey = 'self:schemaVersion';
+
+  /// Hat sich die Schemaversion seit dem letzten Öffnen geändert (Update
+  /// oder Downgrade der App), wird der Zustand aus dem Protokoll neu
+  /// aufgebaut. So wird sichtbar, was die vorige Version nur aufbewahrt hat
+  /// (z. B. eine Sammlung, die sie nicht kannte). Bei gleicher Version
+  /// geschieht nichts.
+  Future<void> _migrateSchema() async {
+    final stored = await meta(_schemaVersionKey);
+    final current = '${schema.version}';
+    if (stored == current) return;
+    // Erstes Öffnen mit dieser Prüfung: nur neu aufbauen, wenn es schon
+    // Daten gibt (sonst gibt es nichts zu tun).
+    if (stored != null || await changeCount() > 0) await rebuild();
+    await setMeta(_schemaVersionKey, current);
   }
 
   final SyncSchema schema;
