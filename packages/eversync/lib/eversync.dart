@@ -54,9 +54,12 @@ export 'src/protocol.dart'
         capabilityTimeSource,
         maxBatchSize,
         protocolVersion;
+export 'src/projection.dart'
+    show ProjectedRecord, ProjectionTarget, ReplicaProjection;
 export 'src/relay.dart' show Relay, RelayStorage, RelayStore, RelayTransaction;
 export 'src/replica.dart'
     show
+        ImportedRecord,
         QuarantineDecision,
         QuarantineEntry,
         ReceiveResult,
