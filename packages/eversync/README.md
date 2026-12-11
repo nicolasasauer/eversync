@@ -12,6 +12,15 @@ Netzwerk; der HTTP-Transport liegt getrennt in `package:eversync/http.dart`.
 - Interne Sammlungen (`_devices` für die Geräteliste, `setInternal()`/`listInternal()`): werden wie Daten synchronisiert, sind aber für Bibliotheken auf eversync gedacht, nicht für Apps
 - `SyncStore`, `MemoryStore`: Speicher-Schnittstelle mit Transaktionen, In-Memory-Implementierung
 
+**Blobs** (Teil 1: Verweis und Speicher)
+- `BlobRef`: Verweis in einem Feld (`{"$blob": "sha256:…", "size", "type"}`), `blobRefsIn(fields)` findet alle, auch verschachtelt
+- `BlobManifest`: Blöcke zu 256 KiB mit Hash je Block, für fortsetzbare und einzeln geprüfte Übertragung
+- `BlobStore`: `MemoryBlobStore` und `FileBlobStore` (`package:eversync/blobs_io.dart`). Sichtbar wird ein Blob erst vollständig und geprüft; jeder Block und jeder Blob entsteht als Zwischendatei und wird nach der Prüfung umbenannt. Gleicher Inhalt liegt nur einmal da.
+
+**Blobs** (Teil 2: Übertragung)
+- `SyncApi(backend, blobs: StoreBlobBackend(store, maxBlobBytes:, quotaBytes:))`: `/v1/blobs/…` und Fähigkeit `blobs` in `hello`
+- `BlobClient` über `InMemoryTransport.request`/`HttpTransport.request`, `BlobTransfer.upload`/`download`: fortsetzbar, jeder Block geprüft, nichts Halbes sichtbar
+
 **Protokoll**
 - `Relay`: Server-Logik ohne Socket (speichert, vergibt `seq`, stempelt, ein Push-Stapel pro Transaktion), kennt keine App-Logik. Datenhaltung über `RelayStore`: `RelayStorage` im Speicher, `SqliteRelayStore` in `eversync_sqlite`
 - `ReplicaPeer`: ein Gerät als Gegenstelle (Mesh), dieselbe API wie das Relay
@@ -85,6 +94,8 @@ EVERSYNC_PROPERTY_SEED=123 dart test test/sync_property_test.dart
 - `test/convergence_property_test.dart`: zufällige Änderungen auf n Geräten, unordentliche Zustellung mit Duplikaten, Vergleich mit einem unabhängigen Referenzmodell
 - `test/sync_test.dart`: Push/Pull mit Cursor, Uhrversatz, Quarantäne, Fehlerinjektion (verlorene Anfragen und Antworten, volle Platte, Server-Neustart, Datenverlust am Server)
 - `test/sync_property_test.dart`: zufällige Sync-Runden mit Relay und Mesh, mit Fehlern, verstellten Uhren und Quarantäne-Entscheidungen gegen ein Referenzmodell
+- `test/blob_test.dart`: Verweis und Manifest, Vertragstests für beide Blob-Speicher (Abbruch und Fortsetzung, falscher Block, lügendes Manifest, volle Platte, gleichzeitige Übertragung desselben Blobs, Pfad-Tricks)
+- `test/blob_transfer_test.dart`: Hoch- und Herunterladen, Abbruch und Fortsetzung in beide Richtungen, Server-Neustart mitten im Upload, verfälschter Block, Grenzen (413, 507), Fehlerstatus, gleichzeitige Uploads, leerer Blob, über HTTP
 - `test/import_test.dart`: Import vorhandener Daten (idempotent, Zukunft begrenzt, Fehler vor jedem Schreiben, zwei Geräte mit denselben alten Daten)
 - `test/projection_test.dart`: Abbildung in eine fremde Datenbank, Fehler des Ziels, Absturz zwischen Ziel und Cursor, Schemawechsel und `rebuild`, eigenschaftsbasiert mit Fehlern und Neustarts
 - `test/migration_test.dart`: neue Sammlung nach dem Update sichtbar, Downgrade und wieder hoch, neues Feld über ein älteres Gerät, kein Neuaufbau bei gleicher Version

@@ -29,6 +29,7 @@ final class Node {
     Duration peerFallbackTtl = const Duration(minutes: 10),
     Duration silentPeerProbe = const Duration(minutes: 30),
     bool Function(String fingerprint)? canReach,
+    BlobStore? blobs,
   }) async {
     final clock = TestClock();
     final replica = await Replica.open(
@@ -48,6 +49,7 @@ final class Node {
       peerFallbackTtl: peerFallbackTtl,
       silentPeerProbe: silentPeerProbe,
       canReach: canReach,
+      blobs: blobs,
     );
     return Node._(name, replica, mesh, clock);
   }

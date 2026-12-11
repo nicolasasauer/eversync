@@ -13,6 +13,28 @@ library;
 
 export 'src/api.dart' show ApiRequest, ApiResponse, SyncApi;
 export 'src/attribution.dart' show everSyncUrl, poweredByEverSync;
+export 'src/blob.dart'
+    show
+        BlobIntegrityException,
+        BlobManifest,
+        BlobRef,
+        BlobStore,
+        MemoryBlobStore,
+        blobAlgSha256,
+        blobBlockSize,
+        blobRefsIn,
+        isValidBlobHash,
+        maxBlobSize,
+        sha256Hex;
+export 'src/blob_transfer.dart'
+    show
+        BlobBackend,
+        BlobClient,
+        BlobTransfer,
+        BlobUploadState,
+        ProtocolRequest,
+        StoreBlobBackend,
+        capabilityBlobs;
 export 'src/change.dart' show Change, Ops, ServerStamp, Stamp;
 export 'src/hlc.dart' show Hlc, HlcClock, maxHlcCounter;
 export 'src/ids.dart' show IdGenerator;

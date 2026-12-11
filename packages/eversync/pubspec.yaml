@@ -10,6 +10,8 @@ environment:
   sdk: ^3.5.0
 
 dependencies:
+  # SHA-256 für Blobs (reines Dart).
+  crypto: ^3.0.3
   # Nur für package:eversync/http.dart; der Kern nutzt es nicht.
   http: ^1.2.0
 

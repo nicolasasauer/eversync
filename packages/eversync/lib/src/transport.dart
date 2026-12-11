@@ -59,6 +59,12 @@ final class InMemoryTransport implements SyncTransport {
         'limit': '$limit',
       })));
 
+  /// Eine beliebige Anfrage (z. B. für `BlobClient`).
+  Future<Map<String, Object?>> request(String method, String path,
+          {Object? body}) =>
+      _call(ApiRequest(method, path,
+          body: body == null ? null : jsonEncode(body)));
+
   Future<Map<String, Object?>> _call(ApiRequest request) async {
     final response = await api.handle(request);
     // Über die Leitung geht nur Text.

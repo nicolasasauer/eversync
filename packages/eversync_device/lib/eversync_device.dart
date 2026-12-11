@@ -34,7 +34,8 @@ export 'src/devices.dart'
 export 'src/gate.dart'
     show GateSession, Membership, PeerGate, readBody, readJson, respondJson;
 export 'src/identity.dart' show DeviceIdentity;
-export 'src/mesh.dart' show DeviceMesh, MeshRound, MeshRoute, localAddresses;
+export 'src/mesh.dart'
+    show BlobUnavailable, DeviceMesh, MeshRound, MeshRoute, localAddresses;
 export 'src/pairing.dart'
     show
         PairingInvitation,
