@@ -15,7 +15,7 @@ EverSyncDevicesPage(sync: sync, scanQrCode: scanEverSyncQrCode);
   werden ignoriert, die Seite zeigt dann einen Hinweis.
 - `pickEverSyncCode(values)` prüft Werte wie `PairingTarget.fromUri`.
 - Kamera über [`mobile_scanner`](https://pub.dev/packages/mobile_scanner)
-  (6.x mit Flutter 3.24, 7.x mit aktuellem Flutter).
+  (Mindestversion Flutter 3.38 wie `eversync_flutter`).
 
 ## Plattformen
 

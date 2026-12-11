@@ -67,7 +67,7 @@ final class FileIdentityVault implements IdentityVault {
 /// Geräte mit demselben Schlüssel (`docs/PLAN.md`, A2) entstehen so nicht.
 final class SecureIdentityVault implements IdentityVault {
   SecureIdentityVault({required this.key, FlutterSecureStorage? storage})
-      : _storage = storage ?? defaultStorage;
+    : _storage = storage ?? defaultStorage;
 
   /// Die Einstellungen ohne eigenes `storage`.
   static const FlutterSecureStorage defaultStorage = FlutterSecureStorage(

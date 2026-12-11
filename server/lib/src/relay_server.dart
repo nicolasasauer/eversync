@@ -7,6 +7,7 @@ import 'package:eversync/eversync.dart';
 import 'package:eversync_device/eversync_device.dart';
 
 import 'membership.dart';
+import 'rate_limit.dart';
 
 /// Das Relay im Netz: dieselbe Sync-API wie ein Gerät, über TLS mit eigenem
 /// Schlüssel. Gekoppelt wird es wie ein Gerät und steht danach mit Rolle
@@ -45,6 +46,8 @@ final class RelayServer {
     int Function()? clock,
     Random? random,
     void Function(String message)? log,
+    RateLimiter? deviceLimit,
+    RateLimiter? anonymousLimit,
     BlobBackend Function(String app)? blobsFor,
   }) async {
     final context = SecurityContext(withTrustedRoots: false)
@@ -99,7 +102,10 @@ final class RelayServer {
       addressesOf,
       log ?? (_) {},
       blobsFor,
-    );
+    )
+      .._deviceLimit = deviceLimit ?? RateLimiter(perMinute: 600, burst: 300)
+      .._anonymousLimit =
+          anonymousLimit ?? RateLimiter(perMinute: 30, burst: 20);
     server.listen(s._handle, onError: (Object _) {});
     return s;
   }
@@ -149,9 +155,44 @@ final class RelayServer {
 
   Future<void> close() => _server.close(force: true);
 
+  late final RateLimiter _deviceLimit;
+  late final RateLimiter _anonymousLimit;
+  final Map<String, int> _limitLogged = {};
+
+  /// 429 mit `Retry-After`, wenn [limiter] für [key] nichts mehr erlaubt.
+  (int, Map<String, Object?>)? _limited(
+      HttpRequest request, RateLimiter limiter, String key) {
+    final wait = limiter.check(key);
+    if (wait == null) return null;
+    final seconds = (wait.inMilliseconds / 1000).ceil();
+    request.response.headers.set('retry-after', '$seconds');
+    // Höchstens eine Meldung je Schlüssel und Minute im Log.
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (now - (_limitLogged[key] ?? 0) > 60000) {
+      _limitLogged[key] = now;
+      if (_limitLogged.length > 1000) _limitLogged.clear();
+      _log('Zu viele Anfragen von $key, gebremst');
+    }
+    return (429, {'error': 'zu viele Anfragen, bitte in $seconds s erneut'});
+  }
+
+  String _ipOf(HttpRequest request) =>
+      'ip:${request.connectionInfo?.remoteAddress.address ?? '?'}';
+
+  static const Set<String> _gatePaths = {
+    '/v1/challenge',
+    '/v1/session',
+    '/v1/pair',
+  };
+
   Future<void> _handle(HttpRequest request) => respondJson(
         request,
         () async {
+          // Anmeldung und Kopplung: je IP-Adresse begrenzt.
+          if (_gatePaths.contains(request.uri.path)) {
+            final limited = _limited(request, _anonymousLimit, _ipOf(request));
+            if (limited != null) return limited;
+          }
           final handled = await gate.handle(request);
           if (handled != null) {
             if (request.uri.path == '/v1/pair' && handled.$1 == 200) {
@@ -160,7 +201,14 @@ final class RelayServer {
             return handled;
           }
           final session = await gate.authenticate(request);
-          if (session == null) return (401, {'error': 'nicht angemeldet'});
+          if (session == null) {
+            // Falsche Tokens zählen wie Anmeldeversuche.
+            return _limited(request, _anonymousLimit, _ipOf(request)) ??
+                (401, {'error': 'nicht angemeldet'});
+          }
+          final limited = _limited(
+              request, _deviceLimit, 'Gerät ${_short(session.device)}');
+          if (limited != null) return limited;
           // Körper auch bei PUT (Blobs), nie bei GET.
           final body = request.method == 'GET' ? null : await readBody(request);
           final response = await SyncApi(_ScopedBackend(relay, session.app),

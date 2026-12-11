@@ -104,14 +104,19 @@ Future<String?> scanWithCamera(BuildContext context) =>
 
 ## Plattformen
 
-- **Android, iOS:** SQLite kommt über `sqlite3_flutter_libs` mit. Android
-  braucht die Berechtigung `INTERNET` (in Release-Builds nicht automatisch
+**Mindestversion: Flutter 3.38 (Dart 3.10).** Grund: `sqlite3` 3.x, das
+SQLite über Build-Hooks auf allen Plattformen selbst mitbringt
+(entschieden 11.12.2026). Die reinen Dart-Pakete (`eversync`,
+`eversync_device`, `eversync_sqlite`) laufen weiter ab Dart 3.5.
+
+- **Alle Plattformen:** SQLite kommt mit `sqlite3` 3.x; weder
+  `sqlite3_flutter_libs` noch ein System-SQLite ist nötig. Apps, die selbst
+  `sqlite3` 3.x nutzen (z. B. über `sqflite_common_ffi` oder aktuelles Drift),
+  teilen sich dieselbe Version.
+- **Android:** Berechtigung `INTERNET` (in Release-Builds nicht automatisch
   gesetzt).
 - **macOS:** In den Entitlements `com.apple.security.network.server` und
   `com.apple.security.network.client`.
-- **Windows, Linux:** SQLite über `sqlite3_flutter_libs`; unter Linux
-  notfalls das des Systems (`libsqlite3-0` genügt, `useSystemSqliteOnLinux`).
-
 ### Geräteschlüssel und Datensicherung des Systems
 
 Der private Schlüssel des Geräts liegt im **sicheren Speicher des Systems**

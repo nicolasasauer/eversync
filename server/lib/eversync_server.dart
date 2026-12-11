@@ -23,4 +23,5 @@ export 'src/cli.dart' show RunningServer, ServerConfig, runCli, startServer;
 export 'src/membership.dart'
     show RelayMembership, isValidNamespace, maxNamespaceLength;
 export 'src/qr_svg.dart' show qrSvg;
+export 'src/rate_limit.dart' show RateLimiter;
 export 'src/relay_server.dart' show RelayServer;

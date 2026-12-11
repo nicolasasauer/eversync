@@ -8,8 +8,9 @@ repository: https://github.com/nicolasasauer/eversync
 publish_to: none
 
 environment:
-  sdk: ^3.5.0
-  flutter: '>=3.24.0'
+  # sqlite3 3.x (SQLite über Build-Hooks) verlangt Dart 3.10.
+  sdk: ^3.10.0
+  flutter: '>=3.38.0'
 
 dependencies:
   eversync:
@@ -23,10 +24,9 @@ dependencies:
   path_provider: ^2.1.0
   qr: ^3.0.2
   flutter_secure_storage: ">=9.2.2 <11.0.0"
-  # Wie eversync_sqlite: 3.x verlangt Dart >= 3.10.
-  sqlite3: ^2.6.0
-  # Bringt SQLite auf Android und iOS mit. 0.5.x passt zu sqlite3 2.x.
-  sqlite3_flutter_libs: ^0.5.20
+  # 3.x bringt SQLite über Build-Hooks auf allen Plattformen mit
+  # (ohne sqlite3_flutter_libs).
+  sqlite3: ^3.0.0
 
 dev_dependencies:
   flutter_test:

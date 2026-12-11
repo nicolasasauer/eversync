@@ -7,12 +7,7 @@ export 'package:eversync/eversync.dart';
 export 'package:eversync_device/eversync_device.dart';
 
 export 'src/ever_sync.dart'
-    show
-        EverSync,
-        EverSyncState,
-        deviceIdFor,
-        loadOrCreateDeviceIdentity,
-        useSystemSqliteOnLinux;
+    show EverSync, EverSyncState, deviceIdFor, loadOrCreateDeviceIdentity;
 export 'src/identity_vault.dart'
     show
         FileIdentityVault,

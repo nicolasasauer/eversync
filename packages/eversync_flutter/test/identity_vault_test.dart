@@ -34,27 +34,33 @@ void main() {
   setUp(() => dir = Directory.systemTemp.createTempSync('eversync_vault_'));
   tearDown(() => dir.deleteSync(recursive: true));
 
-  final schema = SyncSchema(app: 'focus-flow', version: 1, collections: {
-    'sessions': Collection(fields: {'note': const Field.lww()}),
-  });
+  final schema = SyncSchema(
+    app: 'focus-flow',
+    version: 1,
+    collections: {
+      'sessions': Collection(fields: {'note': const Field.lww()}),
+    },
+  );
 
-  test('SecureIdentityVault: nur dieses Gerät, keine iCloud, Keystore',
-      () async {
-    FlutterSecureStorage.setMockInitialValues({});
-    final vault = SecureIdentityVault(key: 'eversync:identity:focus-flow');
-    expect(await vault.read(), isNull);
-    await vault.write('{"x":1}');
-    expect(await vault.read(), '{"x":1}');
-    await vault.delete();
-    expect(await vault.read(), isNull);
+  test(
+    'SecureIdentityVault: nur dieses Gerät, keine iCloud, Keystore',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final vault = SecureIdentityVault(key: 'eversync:identity:focus-flow');
+      expect(await vault.read(), isNull);
+      await vault.write('{"x":1}');
+      expect(await vault.read(), '{"x":1}');
+      await vault.delete();
+      expect(await vault.read(), isNull);
 
-    const defaults = SecureIdentityVault.defaultStorage;
-    for (final o in [defaults.iOptions, defaults.mOptions]) {
-      expect(o.accessibility, KeychainAccessibility.first_unlock_this_device);
-      expect(o.synchronizable, isFalse);
-    }
-    expect(defaults.aOptions.toMap()['resetOnError'], 'true');
-  });
+      const defaults = SecureIdentityVault.defaultStorage;
+      for (final o in [defaults.iOptions, defaults.mOptions]) {
+        expect(o.accessibility, KeychainAccessibility.first_unlock_this_device);
+        expect(o.synchronizable, isFalse);
+      }
+      expect(defaults.aOptions.toMap()['resetOnError'], 'true');
+    },
+  );
 
   test('neu angelegt und danach dieselbe', () async {
     final vault = MemoryVault();
@@ -68,25 +74,35 @@ void main() {
     final old = DeviceIdentity.generate(name: 'Laptop');
     await file.write(jsonEncode(old.toJson()));
     final vault = MemoryVault();
-    final moved =
-        await loadOrCreateIdentityIn(vault, name: 'Laptop', legacy: file);
+    final moved = await loadOrCreateIdentityIn(
+      vault,
+      name: 'Laptop',
+      legacy: file,
+    );
     expect(moved.fingerprint, old.fingerprint);
     expect(File('${dir.path}/identity.json').existsSync(), isFalse);
     expect(
-        (jsonDecode(vault.value!) as Map)['certificate'], old.certificatePem);
+      (jsonDecode(vault.value!) as Map)['certificate'],
+      old.certificatePem,
+    );
   });
 
-  test('unterbrochener Umzug (beides da): Ablage gilt, Datei wird entfernt',
-      () async {
-    final file = FileIdentityVault('${dir.path}/identity.json');
-    final id = DeviceIdentity.generate(name: 'Laptop');
-    await file.write(jsonEncode(id.toJson()));
-    final vault = MemoryVault()..value = jsonEncode(id.toJson());
-    final loaded =
-        await loadOrCreateIdentityIn(vault, name: 'Laptop', legacy: file);
-    expect(loaded.fingerprint, id.fingerprint);
-    expect(File('${dir.path}/identity.json').existsSync(), isFalse);
-  });
+  test(
+    'unterbrochener Umzug (beides da): Ablage gilt, Datei wird entfernt',
+    () async {
+      final file = FileIdentityVault('${dir.path}/identity.json');
+      final id = DeviceIdentity.generate(name: 'Laptop');
+      await file.write(jsonEncode(id.toJson()));
+      final vault = MemoryVault()..value = jsonEncode(id.toJson());
+      final loaded = await loadOrCreateIdentityIn(
+        vault,
+        name: 'Laptop',
+        legacy: file,
+      );
+      expect(loaded.fingerprint, id.fingerprint);
+      expect(File('${dir.path}/identity.json').existsSync(), isFalse);
+    },
+  );
 
   test('Ablage verschluckt das Schreiben: Fehler, Datei bleibt', () async {
     final file = FileIdentityVault('${dir.path}/identity.json');
@@ -94,13 +110,13 @@ void main() {
     await file.write(jsonEncode(id.toJson()));
     final vault = MemoryVault()..dropWrites = true;
     await expectLater(
-        loadOrCreateIdentityIn(vault, name: 'Laptop', legacy: file),
-        throwsStateError);
+      loadOrCreateIdentityIn(vault, name: 'Laptop', legacy: file),
+      throwsStateError,
+    );
     expect(File('${dir.path}/identity.json').existsSync(), isTrue);
   });
 
-  test(
-      'zurückgespielte Sicherung auf anderem Gerät: Schlüssel nicht lesbar, '
+  test('zurückgespielte Sicherung auf anderem Gerät: Schlüssel nicht lesbar, '
       'neue Identität', () async {
     final original = MemoryVault();
     final first = await loadOrCreateIdentityIn(original, name: 'Handy');
@@ -112,26 +128,28 @@ void main() {
     expect(deviceIdFor(second), isNot(deviceIdFor(first)));
   });
 
-  test('EverSync.open mit Ablage: keine identity.json, Identität bleibt',
-      () async {
-    final vault = MemoryVault();
-    Future<EverSync> open() => EverSync.open(
-          schema: schema,
-          deviceName: 'Handy',
-          directory: '${dir.path}/app',
-          observeLifecycle: false,
-          startScheduler: false,
-          identityVault: vault,
-          bindAddress: InternetAddress.loopbackIPv4,
-          addresses: (port) async => ['127.0.0.1:$port'],
-        );
-    final a = await open();
-    final fp = a.mesh.identity.fingerprint;
-    await a.close();
-    expect(File('${dir.path}/app/identity.json').existsSync(), isFalse);
-    expect(vault.value, isNotNull);
-    final b = await open();
-    expect(b.mesh.identity.fingerprint, fp);
-    await b.close();
-  });
+  test(
+    'EverSync.open mit Ablage: keine identity.json, Identität bleibt',
+    () async {
+      final vault = MemoryVault();
+      Future<EverSync> open() => EverSync.open(
+        schema: schema,
+        deviceName: 'Handy',
+        directory: '${dir.path}/app',
+        observeLifecycle: false,
+        startScheduler: false,
+        identityVault: vault,
+        bindAddress: InternetAddress.loopbackIPv4,
+        addresses: (port) async => ['127.0.0.1:$port'],
+      );
+      final a = await open();
+      final fp = a.mesh.identity.fingerprint;
+      await a.close();
+      expect(File('${dir.path}/app/identity.json').existsSync(), isFalse);
+      expect(vault.value, isNotNull);
+      final b = await open();
+      expect(b.mesh.identity.fingerprint, fp);
+      await b.close();
+    },
+  );
 }

@@ -1,5 +1,5 @@
 // Ab Flutter 3.47 heißt das Paket `material_ui`; das gibt es unter der
-// Mindestversion 3.24 nicht. Umstellen, wenn die Mindestversion steigt.
+// Mindestversion 3.38 nicht. Umstellen, wenn die Mindestversion steigt.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:qr/qr.dart';
@@ -15,7 +15,8 @@ class QrCodeView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final image = QrImage(
-        QrCode.fromData(data: data, errorCorrectLevel: QrErrorCorrectLevel.M));
+      QrCode.fromData(data: data, errorCorrectLevel: QrErrorCorrectLevel.M),
+    );
     return Semantics(
       label: 'QR-Code',
       image: true,
@@ -43,8 +44,9 @@ class _QrPainter extends CustomPainter {
       for (var x = 0; x < image.moduleCount; x++) {
         if (image.isDark(y, x)) {
           canvas.drawRect(
-              Rect.fromLTWH((x + quiet) * cell, (y + quiet) * cell, cell, cell),
-              dark);
+            Rect.fromLTWH((x + quiet) * cell, (y + quiet) * cell, cell, cell),
+            dark,
+          );
         }
       }
     }
